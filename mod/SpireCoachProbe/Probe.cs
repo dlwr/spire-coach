@@ -44,6 +44,10 @@ public static class Probe
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30) };
     private static CanvasLayer? _layer;
+    private static Label? _status;
+    // 評価を頼んだ画面・サーバーが今評価している画面・評価できなかった画面（評価は別スレッドで進む）
+    private static volatile string? _awaiting, _running, _failed;
+    private static ulong _runningSinceMs;
     private static readonly List<(CanvasItem Anchor, PanelContainer Badge, int Stack)> Badges = [];
     private static string _signature = "";
     private static ulong _nextScanMs;
@@ -68,6 +72,12 @@ public static class Probe
         var tree = (SceneTree)Engine.GetMainLoop();
         _layer = new CanvasLayer { Layer = 128, Name = "SpireCoachProbeOverlay" };
         tree.Root.CallDeferred(Node.MethodName.AddChild, _layer);
+        _status = new Label { MouseFilter = Control.MouseFilterEnum.Ignore, Position = new Vector2(24, 120) };
+        _status.AddThemeFontSizeOverride("font_size", 20);
+        _status.AddThemeColorOverride("font_color", new Color(0.95f, 0.8f, 0.3f));
+        _status.AddThemeColorOverride("font_outline_color", Colors.Black);
+        _status.AddThemeConstantOverride("outline_size", 6);
+        _layer.AddChild(_status);
         tree.Connect(SceneTree.SignalName.ProcessFrame, Callable.From(OnFrame));
         tree.Root.Connect(Window.SignalName.WindowInput, Callable.From<InputEvent>(OnInput));
         GD.Print($"{Tag} initialized, vocab {Vocab.Count}");
@@ -136,6 +146,7 @@ public static class Probe
                 Scan();
             }
             FollowAnchors();
+            ShowStatus();
         }
         catch (Exception ex)
         {
@@ -143,11 +154,30 @@ public static class Probe
         }
     }
 
+    private static void ShowStatus()
+    {
+        if (_status == null || string.IsNullOrEmpty(_signature))
+        {
+            if (_status != null) _status.Visible = false;
+            return;
+        }
+        _status.Visible = true;
+        if (_failed == _signature)
+            _status.Text = "AlphaDefect: この画面は評価できませんでした";
+        else if (_running == _signature)
+            _status.Text = $"AlphaDefect: 評価中… {(Time.GetTicksMsec() - _runningSinceMs) / 1000}秒";
+        else if (_awaiting == _signature)
+            _status.Text = "AlphaDefect: 前の画面の評価を待っています…";
+        else
+            _status.Visible = false;
+    }
+
     private static void Scan()
     {
         if (_evaluated is { } ev && ev.Signature == _signature)
         {
             _evaluated = null;
+            _awaiting = null;
             Evaluated[ev.Signature] = (ev.P, ev.Dv);
             Rebuild(ev.Anchors.Select((a, i) => (a, i)).Where(x => ev.P[x.i] != null)
                 .Select(x => (x.a, x.a is NPotionHolder
@@ -214,7 +244,26 @@ public static class Probe
             : new ByteArrayContent(Observation.Build(new RunSession(), decision, labels: true).Serialize());
         if (byLabel != null)
             content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
-        Send(() => Evaluate(signature, anchors, content, meta), "evaluate");
+        _awaiting = signature;
+        Send(async () =>
+        {
+            _running = signature;
+            _runningSinceMs = Time.GetTicksMsec();
+            try
+            {
+                if (!await Evaluate(signature, anchors, content, meta))
+                    _failed = signature;
+            }
+            catch
+            {
+                _failed = signature;
+                throw;
+            }
+            finally
+            {
+                _running = null;
+            }
+        }, "evaluate");
     }
 
     private static async Task<int?> FetchFormat()
@@ -241,7 +290,7 @@ public static class Probe
         return JsonSerializer.Serialize(sp, JsonSerializationUtility.Options);
     }
 
-    private static async Task Evaluate(string signature, List<CanvasItem> anchors, ByteArrayContent content, Dictionary<string, object> meta)
+    private static async Task<bool> Evaluate(string signature, List<CanvasItem> anchors, ByteArrayContent content, Dictionary<string, object> meta)
     {
         content.Headers.Add("X-Meta", Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(meta)));
         var res = await Http.PostAsync($"{Server}/evaluate", content);
@@ -249,7 +298,7 @@ public static class Probe
         if (doc.RootElement.GetProperty("p").ValueKind != JsonValueKind.Array)
         {
             GD.Print($"{Tag} ミラー不一致（評価なし）");
-            return;
+            return false;
         }
         var p = doc.RootElement.GetProperty("p").EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Number ? x.GetSingle() : (float?)null).ToArray();
         var dvs = doc.RootElement.GetProperty("dv");
@@ -259,6 +308,7 @@ public static class Probe
         GD.Print($"{Tag} V(s) {doc.RootElement.GetProperty("v").GetSingle():+0.000;-0.000} p {string.Join(" ", p.Select(x => x?.ToString("0.000") ?? "-"))}"
                  + (dv == null ? " (ミラー不一致)" : $" ΔV {string.Join(" ", dv.Select(x => x?.ToString("+0.000;-0.000") ?? "-"))}"));
         _evaluated = (signature, anchors, (meta["labels"] as List<string>)!, p, dv);
+        return true;
     }
 
     // 地図とカード報酬は観測フレームを作る（候補の並びと文言はエンジンの RunSession.MapDecision / CardRewardDecision と同じ）。
