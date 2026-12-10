@@ -39,7 +39,7 @@ public static class Probe
     private const string Server = "http://127.0.0.1:8765";
     private const ulong ScanIntervalMs = 200;
 
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(10) };
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30) };
     private static CanvasLayer? _layer;
     private static readonly List<(CanvasItem Anchor, PanelContainer Badge)> Badges = [];
     private static string _signature = "";
@@ -47,6 +47,8 @@ public static class Probe
     private static int? _obsFormat;
     private static Task<int?>? _formatRequest;
     private static (string Signature, List<CanvasItem> Anchors, float[] P, float?[]? Dv)? _evaluated;
+    // 一度評価した画面に戻ったときはサーバーに聞き直さない（セーブが書かれたら捨てる）
+    private static readonly Dictionary<string, (float[] P, float?[]? Dv)> Evaluated = [];
     // サーバーのミラーはセーブと評価を受け取った順に進むので、送信は 1 本の列に並べる
     private static Task _outbox = Task.CompletedTask;
 
@@ -93,6 +95,7 @@ public static class Probe
     private static void OnRunSaved(SerializableRun __0)
     {
         var json = JsonSerializer.SerializeToUtf8Bytes(__0, JsonSerializationUtility.GetTypeInfo<SerializableRun>());
+        Evaluated.Clear();
         Send(async () => await Http.PostAsync($"{Server}/save", new ByteArrayContent(json)), "save");
     }
 
@@ -142,6 +145,7 @@ public static class Probe
         if (_evaluated is { } ev && ev.Signature == _signature)
         {
             _evaluated = null;
+            Evaluated[ev.Signature] = (ev.P, ev.Dv);
             Rebuild(ev.Anchors.Select((a, i) => (a, $"p {ev.P[i]:0.00}" + (ev.Dv?[i] is { } dv ? $"  ΔV {dv:+0.00;-0.00}" : ""))).ToList());
         }
 
@@ -166,6 +170,11 @@ public static class Probe
         Rebuild([]);
         if (decision == null)
             return;
+        if (Evaluated.TryGetValue(signature, out var known))
+        {
+            _evaluated = (signature, anchors, known.P, known.Dv);
+            return;
+        }
 
         var s = RunSession.State;
         var unlocks = s.Players[0].UnlockState.ToSerializable();
@@ -334,10 +343,12 @@ public static class Probe
         _ => e.GetType().Name,
     };
 
-    private static List<(string, CanvasItem)> TreasureChoices(Node root) =>
-        FindAll<NTreasureRoomRelicHolder>(root)
-            .Where(h => h.IsVisibleInTree() && h.Relic?.Model != null)
-            .Select(h => ("拿 " + h.Relic.Model.Id.Entry, (CanvasItem)h)).ToList();
+    // 遺物が 1 つだけの宝箱は、エンジンが（デメリットのない遺物なら）自動で取って判断にしないので出さない
+    private static List<(string, CanvasItem)> TreasureChoices(Node root)
+    {
+        var holders = FindAll<NTreasureRoomRelicHolder>(root).Where(h => h.IsVisibleInTree() && h.Relic?.Model != null).ToList();
+        return holders.Count < 2 ? [] : holders.Select(h => ("拿 " + h.Relic.Model.Id.Entry, (CanvasItem)h)).ToList();
+    }
 
     private static (Decision?, List<CanvasItem>) MapDecision(NMapScreen screen)
     {
