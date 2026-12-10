@@ -15,6 +15,7 @@ using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
+using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.Events;
 using MegaCrit.Sts2.Core.Nodes.RestSite;
 using MegaCrit.Sts2.Core.Nodes.Screens.Shops;
@@ -331,7 +332,9 @@ public static class Probe
         return FindAll<NMerchantSlot>(root)
             .Where(n => n.IsVisibleInTree() && n.Entry is { IsStocked: true, EnoughGold: true } e
                         && !(e is MerchantPotionEntry && !me.HasOpenPotionSlots) && !(e is MerchantCardRemovalEntry r && (r.Used || removalTried)))
-            .Select(n => ($"买 {EntryLabel(n.Entry)} ({n.Entry.Cost})", (CanvasItem)n)).ToList();
+            .Select(n => ($"买 {EntryLabel(n.Entry)} ({n.Entry.Cost})", (CanvasItem)n))
+            .Concat(FindAll<NBackButton>(root).Concat<CanvasItem>(FindAll<NProceedButton>(root)).Where(b => b.IsVisibleInTree()).Take(1).Select(b => ("离开", b)))
+            .ToList();
     }
 
     private static string EntryLabel(MerchantEntry e) => e switch
