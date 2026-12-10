@@ -1,0 +1,151 @@
+diff --git i/game-v0.114.0/engine/Sts2Headless/Engine/Branch.cs w/game-v0.114.0/engine/Sts2Headless/Engine/Branch.cs
+index a47a06a..3e2ccdd 100644
+--- i/game-v0.114.0/engine/Sts2Headless/Engine/Branch.cs
++++ w/game-v0.114.0/engine/Sts2Headless/Engine/Branch.cs
+@@ -141,7 +141,8 @@ public static class Branch
+         }
+         info["regenerated_acts"] = regen;
+         // 7. 正在进行的事件；战斗中重洗抽牌堆
+-        if (MegaCrit.Sts2.Core.Runs.RunManager.Instance.EventSynchronizer?.GetLocalEvent() is { } ev && s.CurrentRoom is EventRoom)
++        // spire-coach：存档开局后还没开始过事件时 GetLocalEvent 会越界，先看房间
++        if (s.CurrentRoom is EventRoom && MegaCrit.Sts2.Core.Runs.RunManager.Instance.EventSynchronizer?.GetLocalEvent() is { } ev)
+         {
+             SetBacking(ev, "Rng", new Rng(Mix(salt, 600)));
+             info["event_rng"] = ev.Id.Entry;
+diff --git i/game-v0.114.0/engine/Sts2Headless/Engine/RunSession.cs w/game-v0.114.0/engine/Sts2Headless/Engine/RunSession.cs
+index a93a1b3..324e8ab 100644
+--- i/game-v0.114.0/engine/Sts2Headless/Engine/RunSession.cs
++++ w/game-v0.114.0/engine/Sts2Headless/Engine/RunSession.cs
+@@ -190,6 +190,15 @@ public sealed class RunSession : IDisposable
+         return s;
+     }
+ 
++    /// <summary>spire-coach：从游戏自己的整局存档开局（实机镜像）。</summary>
++    public static RunSession StartFromSave(string saveJson)
++    {
++        Observation.Stage = 0; Observation.BossPrev = Observation.BossNext = 0;
++        var s = Begin(() => HeadlessRun.LoadSaved(saveJson), combatOnly: false);
++        s._origin = "从存档开局";
++        return s;
++    }
++
+     public static RunSession StartCombat(CombatSpec spec)
+     {
+         var s = Begin(() => CombatSetup.Start(spec), combatOnly: true);
+diff --git i/game-v0.114.0/engine/Sts2Headless/GameShim.cs w/game-v0.114.0/engine/Sts2Headless/GameShim.cs
+index e1ab015..ae66c3c 100644
+--- i/game-v0.114.0/engine/Sts2Headless/GameShim.cs
++++ w/game-v0.114.0/engine/Sts2Headless/GameShim.cs
+@@ -71,6 +71,9 @@ public static class GameShim
+         Step("保真补丁", () => FidelityPatches.Install(H));
+         Step("无头修补", () => HeadlessFixes.Install(H));
+         Step("开幕快照", () => ActStart.Install(H));
++        // spire-coach：存档不写盘，但记下游戏这时会写的内容（实机镜像的对照用，Server 的 {"op":"save","last":true}）
++        Step("存档记录", () => GameCompat.Patch(H, GameCompat.Method(typeof(SaveManager), nameof(SaveManager.SaveRun), "存档记录", new[] { typeof(MegaCrit.Sts2.Core.Rooms.AbstractRoom), typeof(bool) }), "SaveManager.SaveRun（记录）",
++            prefix: new HarmonyMethod(typeof(HeadlessRun), nameof(HeadlessRun.CaptureSave)) { priority = Priority.First }));
+         Step("假界面", () => FakeScreens.Install(H));
+         Step("事件选项记录", () => EventOptionTracker.Install(H));
+         Step("已知抽牌堆顶", () => Observation.DrawTop.Install(H));      // 已知的抽牌堆顶部（观测格式 20）：只记牌堆操作，不改游戏状态
+diff --git i/game-v0.114.0/engine/Sts2Headless/HeadlessRun.cs w/game-v0.114.0/engine/Sts2Headless/HeadlessRun.cs
+index e0b97d3..402637e 100644
+--- i/game-v0.114.0/engine/Sts2Headless/HeadlessRun.cs
++++ w/game-v0.114.0/engine/Sts2Headless/HeadlessRun.cs
+@@ -24,6 +24,9 @@ public static class HeadlessRun
+     /// </summary>
+     public static int BonusHp;
+ 
++    /// <summary>spire-coach：实机的解锁状态（reset 带 "unlock_state"，不带为全解锁）。</summary>
++    public static UnlockState Unlocks = UnlockState.all;
++
+     /// <summary>建立一局（到 Launch 为止，不进入第一幕）：全解锁、无修改器，模式按 Mode（默认标准模式）。</summary>
+     public static async Task CreateRun(string characterId, int ascension, string seed)
+     {
+@@ -32,8 +35,8 @@ public static class HeadlessRun
+         // 同游戏 StartRunLobby.BeginRunLocally：64 位哈希（XxHash64）原样传给 Rng(ulong, string)。
+         // 原来先转 (uint) 截掉了高 32 位，等于换了个种子，第一幕约一半与实机不同（2026-10-31 实机对照，决策记录 227）
+         var actRng = new Rng(StringHelper.GetDeterministicHashCode(seed), "act_selection");
+-        var acts = ActModel.GetRandomList(actRng, UnlockState.all, isMultiplayer: false).ToList();
+-        var player = Player.CreateForNewRun(character, UnlockState.all, 1uL);
++        var acts = ActModel.GetRandomList(actRng, Unlocks, isMultiplayer: false).ToList();
++        var player = Player.CreateForNewRun(character, Unlocks, 1uL);
+         var state = RunState.CreateForNewRun(new[] { player }, acts.Select(a => a.ToMutable()).ToList(),
+             Array.Empty<ModifierModel>(), Mode, isCustom: false, ascension, seed);   // v0.113.0 加了 isCustom（选角色界面的普通局传 false）
+         RunManager.Instance.SetUpNewSingleplayer(state, shouldSave: false);
+@@ -47,6 +50,26 @@ public static class HeadlessRun
+         RunManager.Instance.Launch();
+     }
+ 
++    /// <summary>spire-coach：游戏最近一次要写的整局存档（JSON）。</summary>
++    public static string? LastSave;
++
++    public static void CaptureSave(MegaCrit.Sts2.Core.Rooms.AbstractRoom? preFinishedRoom)
++    {
++        if (RunManager.Instance.DebugOnlyGetState() == null) return;
++        LastSave = System.Text.Json.JsonSerializer.Serialize(RunManager.Instance.ToSave(preFinishedRoom), MegaCrit.Sts2.Core.Saves.JsonSerializationUtility.GetTypeInfo<MegaCrit.Sts2.Core.Saves.SerializableRun>());
++    }
++
++    /// <summary>spire-coach：按游戏的“继续”流程（NMainMenu.OnContinueButtonPressedAsync、NGame.LoadRun）从存档开局。</summary>
++    public static async Task LoadSaved(string json)
++    {
++        var save = System.Text.Json.JsonSerializer.Deserialize(json, MegaCrit.Sts2.Core.Saves.JsonSerializationUtility.GetTypeInfo<MegaCrit.Sts2.Core.Saves.SerializableRun>())!;
++        var state = RunState.FromSerializable(save);
++        await RunManager.Instance.SetUpSavedSingleplayer(state, save);
++        RunManager.Instance.Launch();
++        await RunManager.Instance.GenerateMap();
++        await RunManager.Instance.LoadIntoLatestMapCoord(MegaCrit.Sts2.Core.Rooms.AbstractRoom.FromSerializable(save.PreFinishedRoom, state));
++    }
++
+     /// <summary>按游戏的单人开局流程开一局：建立后进入第一幕（Neow）。</summary>
+     public static async Task StartNew(string characterId, int ascension, string seed, Dictionary<string, double>? timing = null)
+     {
+diff --git i/game-v0.114.0/engine/Sts2Headless/Server.cs w/game-v0.114.0/engine/Sts2Headless/Server.cs
+index bf2e7f1..ebe9f3e 100644
+--- i/game-v0.114.0/engine/Sts2Headless/Server.cs
++++ w/game-v0.114.0/engine/Sts2Headless/Server.cs
+@@ -159,10 +159,18 @@ public static class Server
+                     // sts2-sim 对拍与搜索用（engine/Sts2SimServe/方案.md）：游戏自己的整局存档（RunManager.ToSave，同存档文件的内容），
+                     // UTF-8 JSON，只读，不走一步；由 tools/sim_transplant.py 转成 sts2-sim 的移植快照
+                     if (run == null) throw new InvalidOperationException("尚未 reset");
+-                    var save = MegaCrit.Sts2.Core.Runs.RunManager.Instance.ToSave(null);
+-                    string saveJson = JsonSerializer.Serialize(save, MegaCrit.Sts2.Core.Saves.JsonSerializationUtility.GetTypeInfo(save));
+-                    // 存档里没有、移植快照要的运行时状态：下一个房间编号（RunState.NextRoomId，每幕开头清零）
+-                    reply = System.Text.Encoding.UTF8.GetBytes($"{{\"save\":{saveJson},\"next_room_id\":{RunSession.State.NextRoomId}}}");
++                    if (req.TryGetProperty("last", out var lastSave) && lastSave.GetBoolean())
++                    {
++                        // spire-coach：游戏最近一次要写的存档（HeadlessRun.LastSave）
++                        reply = System.Text.Encoding.UTF8.GetBytes(HeadlessRun.LastSave ?? "null");
++                    }
++                    else
++                    {
++                        var save = MegaCrit.Sts2.Core.Runs.RunManager.Instance.ToSave(null);
++                        string saveJson = JsonSerializer.Serialize(save, MegaCrit.Sts2.Core.Saves.JsonSerializationUtility.GetTypeInfo(save));
++                        // 存档里没有、移植快照要的运行时状态：下一个房间编号（RunState.NextRoomId，每幕开头清零）
++                        reply = System.Text.Encoding.UTF8.GetBytes($"{{\"save\":{saveJson},\"next_room_id\":{RunSession.State.NextRoomId}}}");
++                    }
+                 }
+                 else if (op == "snapshot")
+                 {
+@@ -224,11 +232,23 @@ public static class Server
+                         int bonusHp = req.TryGetProperty("bonus_hp", out var bhp) && bhp.ValueKind == JsonValueKind.Number ? bhp.GetInt32() : 0;
+                         if (bonusHp is < 0 or > 500) throw new ArgumentException($"bonus_hp 须在 0–500，收到 {bonusHp}");
+                         HeadlessRun.BonusHp = bonusHp;
++                        HeadlessRun.Unlocks = req.TryGetProperty("unlock_state", out var ust) && ust.ValueKind == JsonValueKind.Object
++                            ? MegaCrit.Sts2.Core.Unlocks.UnlockState.FromSerializable(new MegaCrit.Sts2.Core.Unlocks.SerializableUnlockState
++                            {
++                                UnlockedEpochs = ust.GetProperty("unlocked_epochs").EnumerateArray().Select(x => x.GetString()!).ToList(),
++                                EncountersSeen = ust.GetProperty("encounters_seen").EnumerateArray().Select(x => MegaCrit.Sts2.Core.Models.ModelId.Deserialize(x.GetString()!)).ToList(),
++                                NumberOfRuns = ust.GetProperty("number_of_runs").GetInt32(),
++                            })
++                            : MegaCrit.Sts2.Core.Unlocks.UnlockState.all;
++                        // 实机开局会按解锁状态调整 Boss 的出现顺序（RunManager.ShouldApplyTutorialModifications），测试模式下被跳过
++                        MegaCrit.Sts2.Core.Runs.RunManager.Instance.ForceDiscoveryOrderModifications = HeadlessRun.Unlocks != MegaCrit.Sts2.Core.Unlocks.UnlockState.all;
+                         // 整局可带 "act_start"（开幕快照，见 ActStart）：从那一幕开局
+                         ActStartSnapshot? actStart = mode != "combat" && req.TryGetProperty("act_start", out var ast) && ast.ValueKind == JsonValueKind.Object
+                             ? ast.Deserialize<ActStartSnapshot>(JsonOptions) : null;
+                         run = mode == "combat"
+                             ? RunSession.StartCombat(req.GetProperty("spec").Deserialize<CombatSpec>(JsonOptions)!)
++                            : req.TryGetProperty("save", out var rsave) && rsave.ValueKind == JsonValueKind.Object
++                                ? RunSession.StartFromSave(rsave.GetRawText())
+                             : actStart != null
+                                 ? RunSession.StartFromAct(req.GetProperty("character").GetString()!, req.GetProperty("ascension").GetInt32(), req.GetProperty("seed").GetString()!, actStart)
+                                 : RunSession.Start(req.GetProperty("character").GetString()!, req.GetProperty("ascension").GetInt32(), req.GetProperty("seed").GetString()!);

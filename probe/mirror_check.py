@@ -5,8 +5,8 @@ serve.py が残した <frame>.json からキャラクター・Ascension・シー
 
     .venv\\Scripts\\python.exe -I probe/mirror_check.py out/frames/xxx-MAP.bin --format 28 --replay 0,1
 
-実機の解放状況でランを作るには、エンジンに probe/alphadefect-unlock-state.patch を当ててビルドしておく
-（AlphaDefect-Public で git apply <spire-coach>/probe/alphadefect-unlock-state.patch）。
+実機の解放状況でランを作るには、エンジンに probe/alphadefect-mirror.patch を当ててビルドしておく
+（AlphaDefect-Public で git apply <spire-coach>/probe/alphadefect-mirror.patch）。
 """
 from __future__ import annotations
 
