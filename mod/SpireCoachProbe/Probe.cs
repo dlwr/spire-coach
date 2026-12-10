@@ -150,8 +150,10 @@ public static class Probe
             _evaluated = null;
             Evaluated[ev.Signature] = (ev.P, ev.Dv);
             Rebuild(ev.Anchors.Select((a, i) => (a, i)).Where(x => ev.P[x.i] != null)
-                .Select(x => (x.a, (x.a is NPotionHolder ? ev.Labels[x.i].Split(' ')[0] + "  " : "")
-                                   + $"p {ev.P[x.i]:0.00}" + (ev.Dv?[x.i] is { } dv ? $"  ΔV {dv:+0.00;-0.00}" : ""))).ToList());
+                .Select(x => (x.a, x.a is NPotionHolder
+                    // ポーション枠は横に詰まっているので、枠の幅に収まるよう 2 行にする
+                    ? (ev.Labels[x.i].StartsWith("用") ? "用" : "捨") + $" {ev.P[x.i]:0.00}" + (ev.Dv?[x.i] is { } pdv ? $"\nΔ{pdv:+0.00;-0.00}" : "")
+                    : $"p {ev.P[x.i]:0.00}" + (ev.Dv?[x.i] is { } dv ? $"  ΔV {dv:+0.00;-0.00}" : ""))).ToList());
         }
 
         if (_obsFormat == null)
@@ -469,13 +471,13 @@ public static class Probe
             return;
         foreach (var (anchor, label) in badges)
         {
-            var badge = MakeBadge(label);
+            var badge = MakeBadge(label, anchor is NPotionHolder ? 15 : 20);
             _layer.AddChild(badge);
             Badges.Add((anchor, badge, Badges.Count(b => b.Anchor == anchor)));
         }
     }
 
-    private static PanelContainer MakeBadge(string text)
+    private static PanelContainer MakeBadge(string text, int fontSize)
     {
         var style = new StyleBoxFlat
         {
@@ -483,11 +485,11 @@ public static class Probe
             BorderColor = new Color(0.95f, 0.8f, 0.3f),
         };
         style.SetBorderWidthAll(2);
-        style.SetContentMarginAll(6);
+        style.SetContentMarginAll(fontSize < 20 ? 3 : 6);
         var panel = new PanelContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
         panel.AddThemeStyleboxOverride("panel", style);
         var label = new Label { Text = text, MouseFilter = Control.MouseFilterEnum.Ignore };
-        label.AddThemeFontSizeOverride("font_size", 20);
+        label.AddThemeFontSizeOverride("font_size", fontSize);
         label.AddThemeColorOverride("font_color", Colors.White);
         panel.AddChild(label);
         return panel;
