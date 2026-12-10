@@ -53,7 +53,9 @@ def main() -> None:
     fmt = int(blob["obs_format"])
     attend = bool(net.cfg.macro_attend)
     a.frames.mkdir(parents=True, exist_ok=True)
-    mirror = Mirror(open_engine(), {"mode": "run", "labels": True, "route_summary": True, "obs_format": fmt})
+    mirror = Mirror(open_engine(), {"mode": "run", "labels": True, "route_summary": True, "obs_format": fmt,
+                                    # 実機では金貨と遺物も自分で取るので、エンジンにも自動で取らせない（取らせると報酬画面とプレイヤーが実機と合わない）
+                                    "auto_gold": False, "auto_relics": False})
     salts = list(range(1, a.salts + 1))
     review = Review(a.review)
 
