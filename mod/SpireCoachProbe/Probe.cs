@@ -6,15 +6,25 @@ using HarmonyLib;
 using MegaCrit.Sts2.Core.Entities.CardRewardAlternatives;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Potions;
+using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Entities.Merchant;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Entities.RestSite;
 using MegaCrit.Sts2.Core.Map;
+using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
+using MegaCrit.Sts2.Core.Nodes.Events;
+using MegaCrit.Sts2.Core.Nodes.RestSite;
+using MegaCrit.Sts2.Core.Nodes.Screens.Shops;
+using MegaCrit.Sts2.Core.Nodes.Screens.TreasureRoomRelic;
 using MegaCrit.Sts2.Core.Nodes.Screens;
 using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
 using MegaCrit.Sts2.Core.Nodes.Screens.Map;
 using MegaCrit.Sts2.Core.Nodes.Screens.Overlays;
 using MegaCrit.Sts2.Core.Rewards;
+using MegaCrit.Sts2.Core.Rooms;
 using MegaCrit.Sts2.Core.Runs;
 using MegaCrit.Sts2.Core.Saves;
 using MegaCrit.Sts2.Core.Saves.Managers;
@@ -148,7 +158,7 @@ public static class Probe
             GD.Print($"{Tag} obs_format {_obsFormat}");
         }
 
-        var (decision, anchors) = ReadDecision();
+        var (decision, anchors, byLabel) = ReadDecision();
         string signature = decision == null ? "" : decision.Kind + "|" + string.Join(",", decision.Choices.Select(c => c.Label));
         if (signature == _signature)
             return;
@@ -157,7 +167,6 @@ public static class Probe
         if (decision == null)
             return;
 
-        var obs = Observation.Build(new RunSession(), decision, labels: true);
         var s = RunSession.State;
         var unlocks = s.Players[0].UnlockState.ToSerializable();
         var meta = new Dictionary<string, object>
@@ -177,8 +186,14 @@ public static class Probe
             ["labels"] = decision.Choices.Select(c => c.Label).ToList(),
         };
         GD.Print($"{Tag} {decision.Kind}: {string.Join(" / ", meta["labels"] as List<string>)}");
-        var frame = obs.Serialize();
-        Send(() => Evaluate(signature, anchors, frame, meta), "evaluate");
+        // フレームを作らない画面は、候補の文言とプレイヤーだけ送り、サーバーのミラーのフレームで評価してもらう
+        var content = byLabel != null
+            ? new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object>
+                { ["kind"] = byLabel, ["labels"] = meta["labels"], ["player"] = PlayerSnapshot(s.Players[0]) }))
+            : new ByteArrayContent(Observation.Build(new RunSession(), decision, labels: true).Serialize());
+        if (byLabel != null)
+            content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+        Send(() => Evaluate(signature, anchors, content, meta), "evaluate");
     }
 
     private static async Task<int?> FetchFormat()
@@ -196,12 +211,25 @@ public static class Probe
         }
     }
 
-    private static async Task Evaluate(string signature, List<CanvasItem> anchors, byte[] frame, Dictionary<string, object> meta)
+    // エンジンの Snapshot.Player と同じ形（サーバーのミラーが {"op":"player"} と比べる）
+    private static string PlayerSnapshot(Player me)
     {
-        var content = new ByteArrayContent(frame);
+        var sp = me.ToSerializable();
+        sp.Rng = null!; sp.Odds = null!; sp.RelicGrabBag = null!; sp.UnlockState = null!;
+        sp.DiscoveredCards = new(); sp.DiscoveredEnemies = new(); sp.DiscoveredEpochs = new(); sp.DiscoveredPotions = new(); sp.DiscoveredRelics = new();
+        return JsonSerializer.Serialize(sp, JsonSerializationUtility.Options);
+    }
+
+    private static async Task Evaluate(string signature, List<CanvasItem> anchors, ByteArrayContent content, Dictionary<string, object> meta)
+    {
         content.Headers.Add("X-Meta", Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(meta)));
         var res = await Http.PostAsync($"{Server}/evaluate", content);
         using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
+        if (doc.RootElement.GetProperty("p").ValueKind != JsonValueKind.Array)
+        {
+            GD.Print($"{Tag} ミラー不一致（評価なし）");
+            return;
+        }
         var p = doc.RootElement.GetProperty("p").EnumerateArray().Select(x => x.GetSingle()).ToArray();
         var dvs = doc.RootElement.GetProperty("dv");
         float?[]? dv = dvs.ValueKind == JsonValueKind.Array
@@ -212,19 +240,96 @@ public static class Probe
         _evaluated = (signature, anchors, p, dv);
     }
 
-    // 候補の並びと文言はエンジンの RunSession.MapDecision / CardRewardDecision と同じにする（フレームをバイト単位で比べるため）
-    private static (Decision? Decision, List<CanvasItem> Anchors) ReadDecision()
+    // 地図とカード報酬は観測フレームを作る（候補の並びと文言はエンジンの RunSession.MapDecision / CardRewardDecision と同じ）。
+    // それ以外の画面は候補の文言だけを作り（エンジンの RunSession の同じ画面の文言）、サーバーのミラーで評価する。第 3 要素がその画面の種類
+    private static (Decision?, List<CanvasItem>, string?) ReadDecision()
     {
         var overlay = NOverlayStack.Instance?.Peek();
         var map = NMapScreen.Instance;
         bool mapOpen = map != null && map.IsOpen;
 
         if (!mapOpen && overlay is NCardRewardSelectionScreen cardScreen)
-            return CardRewardDecision(cardScreen);
+            return WithFrame(CardRewardDecision(cardScreen));
         if (mapOpen)
-            return MapDecision(map!);
-        return (null, []);
+            return WithFrame(MapDecision(map!));
+        if (CombatManager.Instance.IsInProgress)
+            return (null, [], null);
+        if (overlay is NCardGridSelectionScreen grid)
+            return ByLabel("CARD_SELECT", CardSelectChoices(grid));
+        if (overlay != null)
+            return (null, [], null);
+        var root = ((SceneTree)Engine.GetMainLoop()).Root;
+        return RunSession.State.CurrentRoom switch
+        {
+            EventRoom => ByLabel("EVENT", EventChoices(root)),
+            RestSiteRoom => ByLabel("REST_SITE", RestChoices(root)),
+            MerchantRoom => ByLabel("SHOP", ShopChoices(root)),
+            TreasureRoom => ByLabel("TREASURE", TreasureChoices(root)),
+            _ => (null, [], null),
+        };
     }
+
+    private static (Decision?, List<CanvasItem>, string?) WithFrame((Decision?, List<CanvasItem>) r) => (r.Item1, r.Item2, null);
+
+    private static (Decision?, List<CanvasItem>, string?) ByLabel(string kind, List<(string Label, CanvasItem Anchor)> choices)
+    {
+        if (choices.Count == 0)
+            return (null, [], null);
+        var d = new Decision(DecisionKind.Stuck);
+        foreach (var (label, _) in choices)
+            d.Add(ActionKind.None, label, () => { });
+        return (d, choices.Select(c => c.Anchor).ToList(), kind);
+    }
+
+    private static List<(string, CanvasItem)> CardSelectChoices(NCardGridSelectionScreen grid)
+    {
+        var cards = Traverse.Create(grid).Field<IReadOnlyList<CardModel>>("_cards").Value ?? [];
+        var selected = Traverse.Create(grid).Field<HashSet<CardModel>>("_selectedCards").Value ?? [];
+        var holders = FindAll<NCardHolder>(grid).Where(h => h.CardModel != null).ToList();
+        return cards.Where(c => !selected.Contains(c))
+            .Select(c => (c, holders.FirstOrDefault(h => h.CardModel == c)))
+            .Where(x => x.Item2 != null)
+            .Select(x => ("选 " + x.c.Id.Entry, (CanvasItem)x.Item2!)).ToList();
+    }
+
+    private static List<(string, CanvasItem)> EventChoices(Node root) =>
+        FindAll<NEventOptionButton>(root)
+            .Where(b => b.IsVisibleInTree() && b.Option is { IsLocked: false } o && o.TextKey != "TRIAL.pages.REJECT.options.DOUBLE_DOWN")
+            .Select(b => (b.Option.TextKey, (CanvasItem)b)).ToList();
+
+    private static List<(string, CanvasItem)> RestChoices(Node root)
+    {
+        var me = RunSession.State.Players[0];
+        var buttons = FindAll<NRestSiteButton>(root).Where(b => b.IsVisibleInTree() && b.Option is { IsEnabled: true }).ToList();
+        bool canSmith = buttons.Any(b => b.Option is SmithRestSiteOption);
+        // エンジンは、回復できる血も付随効果もないのに強化できるとき「休息」を候補から外す
+        return buttons
+            .Where(b => !(b.Option is HealRestSiteOption && canSmith && RunSession.RestHealInfo(me) is { actual: 0, extra: 0 }))
+            .Select(b => (b.Option.OptionId, (CanvasItem)b)).ToList();
+    }
+
+    private static List<(string, CanvasItem)> ShopChoices(Node root)
+    {
+        var me = RunSession.State.Players[0];
+        return FindAll<NMerchantSlot>(root)
+            .Where(n => n.IsVisibleInTree() && n.Entry is { IsStocked: true, EnoughGold: true } e
+                        && !(e is MerchantPotionEntry && !me.HasOpenPotionSlots) && e is not MerchantCardRemovalEntry { Used: true })
+            .Select(n => ($"买 {EntryLabel(n.Entry)} ({n.Entry.Cost})", (CanvasItem)n)).ToList();
+    }
+
+    private static string EntryLabel(MerchantEntry e) => e switch
+    {
+        MerchantCardEntry c => c.CreationResult.Card.Id.Entry,
+        MerchantRelicEntry r => r.Model?.Id.Entry ?? "遗物",
+        MerchantPotionEntry p => p.Model?.Id.Entry ?? "药水",
+        MerchantCardRemovalEntry => "删牌",
+        _ => e.GetType().Name,
+    };
+
+    private static List<(string, CanvasItem)> TreasureChoices(Node root) =>
+        FindAll<NTreasureRoomRelicHolder>(root)
+            .Where(h => h.IsVisibleInTree() && h.Relic?.Model != null)
+            .Select(h => ("拿 " + h.Relic.Model.Id.Entry, (CanvasItem)h)).ToList();
 
     private static (Decision?, List<CanvasItem>) MapDecision(NMapScreen screen)
     {
