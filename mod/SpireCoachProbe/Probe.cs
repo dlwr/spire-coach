@@ -419,7 +419,8 @@ public static class Probe
     {
         var me = RunSession.State.Players[0];
         return FindAll<NRewardButton>(screen)
-            .Where(b => b.IsVisibleInTree() && b.Reward is { SuccessfullySelected: false } r && !(r is PotionReward && !me.HasOpenPotionSlots))
+            .Where(b => b.IsVisibleInTree() && b.Reward is { SuccessfullySelected: false } r && !RewardsFlow.Attempted.Contains(r)
+                        && !(r is PotionReward && !me.HasOpenPotionSlots))
             .Select(b => ("领 " + (b.Reward switch
             {
                 GoldReward => "金币",
@@ -481,12 +482,10 @@ public static class Probe
         _ => e.GetType().Name,
     };
 
-    // 遺物が 1 つだけの宝箱は、エンジンが（デメリットのない遺物なら）自動で取って判断にしないので出さない
-    private static List<(string, CanvasItem)> TreasureChoices(Node root)
-    {
-        var holders = FindAll<NTreasureRoomRelicHolder>(root).Where(h => h.IsVisibleInTree() && h.Relic?.Model != null).ToList();
-        return holders.Count < 2 ? [] : holders.Select(h => ("拿 " + h.Relic.Model.Id.Entry, (CanvasItem)h)).ToList();
-    }
+    private static List<(string, CanvasItem)> TreasureChoices(Node root) =>
+        FindAll<NTreasureRoomRelicHolder>(root)
+            .Where(h => h.IsVisibleInTree() && h.Relic?.Model != null)
+            .Select(h => ("拿 " + h.Relic.Model.Id.Entry, (CanvasItem)h)).ToList();
 
     private static (Decision?, List<CanvasItem>) MapDecision(NMapScreen screen)
     {
