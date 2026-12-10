@@ -1,8 +1,10 @@
 """MOD から観測フレームを受け取り、AlphaDefect の重みで候補ごとの p と状態の V を返す localhost サーバー。
 
     GET  /config    → {"obs_format": N}（MOD はこの形式でエンコードする）
+    POST /save      本文は実機が書いたランのセーブ（JSON）。ミラーをそこから読み込み直す
     POST /evaluate  本文は観測フレーム（Observation.Serialize のバイト列）、X-Meta に base64 の JSON
-                    → {"p": [...], "v": V(s)}。受け取ったフレームは --frames に .bin と .json で残す
+                    → {"p": [...], "v": V(s), "dv": [...] または null}。dv はミラーが追従できたときだけ（一歩先が戦闘の候補は null）。
+                    受け取ったフレームとセーブは --frames に残す
 
     .venv\\Scripts\\python.exe -I probe/serve.py --ckpt <AD>\\weights\\files_v6\\ironclad_ema_v24782.pt
 """
@@ -13,7 +15,7 @@ import base64
 import json
 import sys
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import numpy as np
@@ -28,6 +30,7 @@ def main() -> None:
     ap.add_argument("--ckpt", type=Path, required=True)
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--frames", type=Path, default=Path("out/frames"))
+    ap.add_argument("--salts", type=int, default=8, help="ΔV を平均する、見えない未来を入れ替えた世界の数")
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
 
@@ -39,11 +42,36 @@ def main() -> None:
     from sts2rl.actor import MODE_RUN
     from sts2rl.features import Ragged, collate_ragged
 
+    from mirror import Mirror, open_engine
+
     verify_sha256(a.ckpt, a.ad)
     net, blob = load_net(str(a.ckpt))
     fmt = int(blob["obs_format"])
     attend = bool(net.cfg.macro_attend)
     a.frames.mkdir(parents=True, exist_ok=True)
+    mirror = Mirror(open_engine(), {"mode": "run", "labels": True, "route_summary": True, "obs_format": fmt})
+    salts = list(range(1, a.salts + 1))
+
+    def values(frames: list[bytes]) -> list[float]:
+        obs = [parse(f) for f in frames]
+        b = collate_ragged(Ragged.from_obs(obs, np.full(len(obs), MODE_RUN)), attend=attend).to("cpu")
+        with torch.no_grad():
+            return net(b)[1].float().tolist()
+
+    # 一歩先が戦闘の候補（地図の移動など）は、戦闘の観測に地図が載らないので ΔV を出さない
+    def delta_v(frame: bytes) -> list[float | None] | None:
+        try:
+            if mirror.locate(frame) is None:
+                return None
+            base, children = mirror.branches(salts)
+        except Exception as ex:  # エンジンのエラーでも p は返す
+            print(f"[MIRROR] {ex}", flush=True)
+            return None
+        v0 = np.mean(values(base))
+        return [None if any(parse(f).decision.name == "COMBAT" for f in c) else float(np.mean(values(c)) - v0) for c in children]
+
+    def stem(kind: str) -> Path:
+        return a.frames / f"{time.strftime('%Y%m%d-%H%M%S')}-{kind}"
     print(f"{a.ckpt.name}: obs_format {fmt}, http://127.0.0.1:{a.port}", flush=True)
 
     class Handler(BaseHTTPRequestHandler):
@@ -61,26 +89,34 @@ def main() -> None:
             self.reply({"obs_format": fmt})
 
         def do_POST(self) -> None:
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            if self.path == "/save":
+                stem("SAVE").with_suffix(".json").write_bytes(body)
+                mirror.load(json.loads(body))
+                print("[SAVE] ミラーを読み込み直した", flush=True)
+                return self.reply({})
             if self.path != "/evaluate":
                 return self.send_error(404)
-            frame = self.rfile.read(int(self.headers["Content-Length"]))
+            frame = body
             meta = json.loads(base64.b64decode(self.headers.get("X-Meta", "e30=")))
             o = parse(frame)
             b = collate_ragged(Ragged.from_obs([o], np.array([MODE_RUN])), attend=attend).to("cpu")
             with torch.no_grad():
                 logits, v = net(b)
             p = torch.softmax(logits[0, : o.num_actions].float(), -1).tolist()
-            stem = a.frames / f"{time.strftime('%Y%m%d-%H%M%S')}-{o.decision.name}"
-            stem.with_suffix(".bin").write_bytes(frame)
-            stem.with_suffix(".json").write_text(json.dumps(dict(meta, p=p, v=float(v[0])), ensure_ascii=False), encoding="utf-8")
-            print(f"[{o.decision.name}] act {o.act} floor {o.floor} V(s)={float(v[0]):+.3f}  "
-                  + "  ".join(f"{q:.3f} {lb}" for q, lb in zip(p, o.labels)), flush=True)
-            self.reply({"p": p, "v": float(v[0])})
+            dv = delta_v(frame)
+            st = stem(o.decision.name)
+            st.with_suffix(".bin").write_bytes(frame)
+            st.with_suffix(".json").write_text(json.dumps(dict(meta, p=p, v=float(v[0]), dv=dv, path=mirror.path), ensure_ascii=False), encoding="utf-8")
+            print(f"[{o.decision.name}] act {o.act} floor {o.floor} V(s)={float(v[0]):+.3f} {'ミラー一致' if dv is not None else 'ミラー不一致'}  "
+                  + "  ".join(f"{q:.3f}{'' if d is None else f' ΔV {d:+.3f}'} {lb}" for q, d, lb in zip(p, dv or [None] * len(p), o.labels)), flush=True)
+            self.reply({"p": p, "v": float(v[0]), "dv": dv})
 
         def log_message(self, *_: object) -> None:
             pass
 
-    ThreadingHTTPServer(("127.0.0.1", a.port), Handler).serve_forever()
+    # セーブと評価の順序がそのままミラーの状態になるので、1 本のスレッドで順に処理する
+    HTTPServer(("127.0.0.1", a.port), Handler).serve_forever()
 
 
 if __name__ == "__main__":
