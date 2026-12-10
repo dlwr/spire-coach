@@ -378,8 +378,13 @@ public static class Probe
                 return (null, []);
             anchors.Add(holder);
         }
-        foreach (var alt in alts ?? [])
+        var altButtons = FindAll<NCardRewardAlternativeButton>(screen).ToList();
+        foreach (var (alt, i) in (alts ?? []).Select((a, i) => (a, i)))
+        {
             d.Add(ActionKind.CardRewardAlt, alt.OptionId, () => { }, key: Vocab.Alt(alt.OptionId));
+            if (anchors.Count == cards.Count + i && i < altButtons.Count)
+                anchors.Add(altButtons[i]);
+        }
         return (d, anchors);
     }
 
