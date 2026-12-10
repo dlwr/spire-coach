@@ -8,6 +8,7 @@
 
     mise exec -- .venv/bin/python -I probe/offcombat.py --character IRONCLAD --ckpt <AD>/weights/files_v6/ironclad_ema_v24782.pt --seed RT0001
     mise exec -- .venv/bin/python -I probe/offcombat.py --load-only --ckpt <重みファイル> ...
+    .venv\\Scripts\\python.exe -I probe/offcombat.py --character IRONCLAD --ckpt <AD>\\weights\\files_v6\\ironclad_ema_v24782.pt  （Windows）
 """
 from __future__ import annotations
 
@@ -61,6 +62,8 @@ def main() -> None:
     ap.add_argument("--out", type=Path, help="判断ごとの JSON Lines の出力先")
     ap.add_argument("--load-only", action="store_true", help="エンジンを使わず、照合と読み込みだけ確かめる")
     a = ap.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
 
     game = a.ad / "game-v0.114.0"
     sys.path[:0] = [str(game / "python"), str(game / "tools")]
