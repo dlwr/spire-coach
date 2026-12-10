@@ -4,7 +4,9 @@
     POST /save      本文は実機が書いたランのセーブ（JSON）。ミラーをそこから読み込み直す
     POST /evaluate  本文は観測フレーム（Observation.Serialize のバイト列）、X-Meta に base64 の JSON
                     → {"p": [...], "v": V(s), "dv": [...] または null}。dv はミラーが追従できたときだけ（一歩先が戦闘の候補は null）。
-                    受け取ったフレームとセーブは --frames に残す
+                    MOD がフレームを作らない画面は、本文を JSON {"kind": "SHOP", "labels": [...], "player": スナップショット}（Content-Type: application/json）にする。
+                    ミラーでその候補を持つ局面を探し、ミラーのフレームで評価して、labels の順に返す（見つからなければ p も null）
+                    受け取ったフレームとセーブは --frames に、判断ごとの p・ΔV と実際の選択は --review に残す
 
     .venv\\Scripts\\python.exe -I probe/serve.py --ckpt <AD>\\weights\\files_v6\\ironclad_ema_v24782.pt
 """
@@ -30,6 +32,7 @@ def main() -> None:
     ap.add_argument("--ckpt", type=Path, required=True)
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--frames", type=Path, default=Path("out/frames"))
+    ap.add_argument("--review", type=Path, default=Path("out/review.jsonl"))
     ap.add_argument("--salts", type=int, default=8, help="ΔV を平均する、見えない未来を入れ替えた世界の数")
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
@@ -43,6 +46,7 @@ def main() -> None:
     from sts2rl.features import Ragged, collate_ragged
 
     from mirror import Mirror, open_engine
+    from review import Review
 
     verify_sha256(a.ckpt, a.ad)
     net, blob = load_net(str(a.ckpt))
@@ -51,6 +55,7 @@ def main() -> None:
     a.frames.mkdir(parents=True, exist_ok=True)
     mirror = Mirror(open_engine(), {"mode": "run", "labels": True, "route_summary": True, "obs_format": fmt})
     salts = list(range(1, a.salts + 1))
+    review = Review(a.review)
 
     def values(frames: list[bytes]) -> list[float]:
         obs = [parse(f) for f in frames]
@@ -58,15 +63,16 @@ def main() -> None:
         with torch.no_grad():
             return net(b)[1].float().tolist()
 
-    # 一歩先が戦闘の候補（地図の移動など）は、戦闘の観測に地図が載らないので ΔV を出さない
-    def delta_v(frame: bytes) -> list[float | None] | None:
+    def guarded(f):
         try:
-            if mirror.locate(frame) is None:
-                return None
-            base, children = mirror.branches(salts)
+            return f()
         except Exception as ex:  # エンジンのエラーでも p は返す
             print(f"[MIRROR] {ex}", flush=True)
             return None
+
+    # 一歩先が戦闘の候補（地図の移動など）は、戦闘の観測に地図が載らないので ΔV を出さない
+    def delta_v() -> list[float | None]:
+        base, children = mirror.branches(salts)
         v0 = np.mean(values(base))
         return [None if any(parse(f).decision.name == "COMBAT" for f in c) else float(np.mean(values(c)) - v0) for c in children]
 
@@ -92,24 +98,42 @@ def main() -> None:
             body = self.rfile.read(int(self.headers["Content-Length"]))
             if self.path == "/save":
                 stem("SAVE").with_suffix(".json").write_bytes(body)
-                mirror.load(json.loads(body))
+                save = json.loads(body)
+                review.saved(save)
+                mirror.load(save)
                 print("[SAVE] ミラーを読み込み直した", flush=True)
                 return self.reply({})
             if self.path != "/evaluate":
                 return self.send_error(404)
-            frame = body
             meta = json.loads(base64.b64decode(self.headers.get("X-Meta", "e30=")))
+            if self.headers.get("Content-Type") == "application/json":
+                want = json.loads(body)
+                pick = guarded(lambda: mirror.locate_labels(want["kind"], want["labels"], want.get("player")))
+                if pick is None:
+                    print(f"[{want['kind']}] ミラー不一致  {' / '.join(want['labels'])}", flush=True)
+                    return self.reply({"p": None, "v": None, "dv": None})
+                frame = mirror.frame(mirror.path)
+            else:
+                frame, pick = body, None
+            located = pick is not None or guarded(lambda: mirror.locate(frame)) is not None
+            if located:
+                review.located(mirror.path)
             o = parse(frame)
             b = collate_ragged(Ragged.from_obs([o], np.array([MODE_RUN])), attend=attend).to("cpu")
             with torch.no_grad():
                 logits, v = net(b)
             p = torch.softmax(logits[0, : o.num_actions].float(), -1).tolist()
-            dv = delta_v(frame)
+            dv = guarded(delta_v) if located else None
+            if located:
+                review.decided({"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "kind": o.decision.name, "act": o.act, "floor": o.floor,
+                                "v": float(v[0]), "labels": list(o.labels), "p": p, "dv": dv}, mirror.path)
             st = stem(o.decision.name)
             st.with_suffix(".bin").write_bytes(frame)
             st.with_suffix(".json").write_text(json.dumps(dict(meta, p=p, v=float(v[0]), dv=dv, path=mirror.path), ensure_ascii=False), encoding="utf-8")
             print(f"[{o.decision.name}] act {o.act} floor {o.floor} V(s)={float(v[0]):+.3f} {'ミラー一致' if dv is not None else 'ミラー不一致'}  "
                   + "  ".join(f"{q:.3f}{'' if d is None else f' ΔV {d:+.3f}'} {lb}" for q, d, lb in zip(p, dv or [None] * len(p), o.labels)), flush=True)
+            if pick is not None:
+                p, dv = [p[i] for i in pick], dv and [dv[i] for i in pick]
             self.reply({"p": p, "v": float(v[0]), "dv": dv})
 
         def log_message(self, *_: object) -> None:
