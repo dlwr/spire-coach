@@ -46,7 +46,7 @@ public static class Probe
     private static CanvasLayer? _layer;
     private static Label? _status;
     // 評価を頼んだ画面・サーバーが今評価している画面・評価できなかった画面（評価は別スレッドで進む）
-    private static volatile string? _awaiting, _running, _failed;
+    private static volatile string? _awaiting, _running, _failed, _runningWhat;
     private static ulong _runningSinceMs;
     private static readonly List<(CanvasItem Anchor, PanelContainer Badge, int Stack)> Badges = [];
     private static string _signature = "";
@@ -165,7 +165,7 @@ public static class Probe
         if (_failed == _signature)
             _status.Text = "AlphaDefect: この画面は評価できませんでした";
         else if (_running == _signature)
-            _status.Text = $"AlphaDefect: 評価中… {(Time.GetTicksMsec() - _runningSinceMs) / 1000}秒";
+            _status.Text = $"AlphaDefect: {_runningWhat}… {(Time.GetTicksMsec() - _runningSinceMs) / 1000}秒";
         else if (_awaiting == _signature)
             _status.Text = "AlphaDefect: 前の画面の評価を待っています…";
         else
@@ -248,11 +248,17 @@ public static class Probe
         Send(async () =>
         {
             _running = signature;
+            _runningWhat = "評価中";
             _runningSinceMs = Time.GetTicksMsec();
             try
             {
-                if (!await Evaluate(signature, anchors, content, meta))
+                if (await Evaluate(signature, anchors, content, meta) is not { } evaluated)
                     _failed = signature;
+                else if (evaluated.Id != null)
+                {
+                    _awaiting = signature;
+                    Send(() => DeltaV(signature, anchors, (meta["labels"] as List<string>)!, evaluated.P, evaluated.Id), "deltav");
+                }
             }
             catch
             {
@@ -290,7 +296,34 @@ public static class Probe
         return JsonSerializer.Serialize(sp, JsonSerializationUtility.Options);
     }
 
-    private static async Task<bool> Evaluate(string signature, List<CanvasItem> anchors, ByteArrayContent content, Dictionary<string, object> meta)
+    // ΔV は時間がかかるので、p のバッジを出したあとで頼む。そのころ別の画面に移っていたら頼まない
+    private static async Task DeltaV(string signature, List<CanvasItem> anchors, List<string> labels, float?[] p, string id)
+    {
+        if (_signature != signature)
+            return;
+        _running = signature;
+        _runningWhat = "ΔV を計算中";
+        _runningSinceMs = Time.GetTicksMsec();
+        try
+        {
+            var res = await Http.PostAsync($"{Server}/deltav", new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object> { ["id"] = id })));
+            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
+            var dvs = doc.RootElement.GetProperty("dv");
+            if (dvs.ValueKind != JsonValueKind.Array)
+                return;
+            var dv = dvs.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Number ? x.GetSingle() : (float?)null).ToArray();
+            GD.Print($"{Tag} ΔV {string.Join(" ", dv.Select(x => x?.ToString("+0.000;-0.000") ?? "-"))}");
+            _evaluated = (signature, anchors, labels, p, dv);
+        }
+        finally
+        {
+            _running = null;
+            if (_awaiting == signature && _evaluated?.Signature != signature)
+                _awaiting = null;
+        }
+    }
+
+    private static async Task<(float?[] P, string? Id)?> Evaluate(string signature, List<CanvasItem> anchors, ByteArrayContent content, Dictionary<string, object> meta)
     {
         content.Headers.Add("X-Meta", Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(meta)));
         var res = await Http.PostAsync($"{Server}/evaluate", content);
@@ -298,7 +331,7 @@ public static class Probe
         if (doc.RootElement.GetProperty("p").ValueKind != JsonValueKind.Array)
         {
             GD.Print($"{Tag} ミラー不一致（評価なし）");
-            return false;
+            return null;
         }
         var p = doc.RootElement.GetProperty("p").EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Number ? x.GetSingle() : (float?)null).ToArray();
         var dvs = doc.RootElement.GetProperty("dv");
@@ -306,9 +339,9 @@ public static class Probe
             ? dvs.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Number ? x.GetSingle() : (float?)null).ToArray()
             : null;
         GD.Print($"{Tag} V(s) {doc.RootElement.GetProperty("v").GetSingle():+0.000;-0.000} p {string.Join(" ", p.Select(x => x?.ToString("0.000") ?? "-"))}"
-                 + (dv == null ? " (ミラー不一致)" : $" ΔV {string.Join(" ", dv.Select(x => x?.ToString("+0.000;-0.000") ?? "-"))}"));
+                 + (dv == null ? "" : $" ΔV {string.Join(" ", dv.Select(x => x?.ToString("+0.000;-0.000") ?? "-"))}"));
         _evaluated = (signature, anchors, (meta["labels"] as List<string>)!, p, dv);
-        return true;
+        return (p, doc.RootElement.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String ? id.GetString() : null);
     }
 
     // 地図とカード報酬は観測フレームを作る（候補の並びと文言はエンジンの RunSession.MapDecision / CardRewardDecision と同じ）。
