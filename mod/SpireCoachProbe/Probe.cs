@@ -52,6 +52,7 @@ public static class Probe
     private static string _signature = "";
     private static ulong _nextScanMs;
     private static int? _obsFormat;
+    private static string? _obsFormatFor;
     private static Task<int?>? _formatRequest;
     private static (string Signature, List<CanvasItem> Anchors, List<string> Labels, float?[] P, float?[]? Dv)? _evaluated;
     // 一度評価した画面に戻ったときはサーバーに聞き直さない（セーブが書かれたら捨てる）
@@ -186,17 +187,23 @@ public static class Probe
                     : $"p {ev.P[x.i]:0.00}" + (ev.Dv?[x.i] is { } dv ? $"  ΔV {dv:+0.00;-0.00}" : ""))).ToList());
         }
 
-        if (_obsFormat == null)
+        // 重みはキャラごとに違い、観測の形式も重みごとに違う
+        if (RunSession.State?.Players.FirstOrDefault()?.Character.Id.Entry is not { } character)
+            return;
+        if (_obsFormat == null || _obsFormatFor != character)
         {
-            _formatRequest ??= FetchFormat();
+            _formatRequest ??= FetchFormat(character);
             if (!_formatRequest.IsCompleted)
                 return;
             _obsFormat = _formatRequest.Result;
             _formatRequest = null;
             if (_obsFormat == null)
                 return;
+            _obsFormatFor = character;
             Observation.FormatOverride = _obsFormat;
-            GD.Print($"{Tag} obs_format {_obsFormat}");
+            Evaluated.Clear();
+            _signature = "";
+            GD.Print($"{Tag} {character} obs_format {_obsFormat}");
         }
 
         var (decision, anchors, byLabel, required) = ReadDecision();
@@ -272,11 +279,11 @@ public static class Probe
         }, "evaluate");
     }
 
-    private static async Task<int?> FetchFormat()
+    private static async Task<int?> FetchFormat(string character)
     {
         try
         {
-            using var doc = JsonDocument.Parse(await Http.GetStringAsync($"{Server}/config"));
+            using var doc = JsonDocument.Parse(await Http.GetStringAsync($"{Server}/config?character={character}"));
             return doc.RootElement.GetProperty("obs_format").GetInt32();
         }
         catch (Exception ex)
