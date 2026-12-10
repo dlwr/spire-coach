@@ -255,7 +255,11 @@ public static class Probe
         if (CombatManager.Instance.IsInProgress)
             return (null, [], null);
         if (overlay is NCardGridSelectionScreen grid)
+        {
+            if (RunSession.State.CurrentRoom is MerchantRoom)
+                _removalOpenedIn = RunSession.State.CurrentRoom;
             return ByLabel("CARD_SELECT", CardSelectChoices(grid));
+        }
         if (overlay != null)
             return (null, [], null);
         var root = ((SceneTree)Engine.GetMainLoop()).Root;
@@ -308,12 +312,16 @@ public static class Probe
             .Select(b => (b.Option.OptionId, (CanvasItem)b)).ToList();
     }
 
+    // エンジンは削牌の画面を開いて取り消すと、その来店では削牌を候補から外す
+    private static AbstractRoom? _removalOpenedIn;
+
     private static List<(string, CanvasItem)> ShopChoices(Node root)
     {
         var me = RunSession.State.Players[0];
+        bool removalTried = ReferenceEquals(_removalOpenedIn, RunSession.State.CurrentRoom);
         return FindAll<NMerchantSlot>(root)
             .Where(n => n.IsVisibleInTree() && n.Entry is { IsStocked: true, EnoughGold: true } e
-                        && !(e is MerchantPotionEntry && !me.HasOpenPotionSlots) && e is not MerchantCardRemovalEntry { Used: true })
+                        && !(e is MerchantPotionEntry && !me.HasOpenPotionSlots) && !(e is MerchantCardRemovalEntry r && (r.Used || removalTried)))
             .Select(n => ($"买 {EntryLabel(n.Entry)} ({n.Entry.Cost})", (CanvasItem)n)).ToList();
     }
 
@@ -431,7 +439,7 @@ public static class Probe
                 continue;
             }
             badge.Visible = anchor.IsVisibleInTree();
-            badge.Position = anchor.GetGlobalTransformWithCanvas().Origin + new Vector2(0, -40);
+            badge.Position = anchor.GetGlobalTransformWithCanvas().Origin + new Vector2(-badge.Size.X / 2, -40);
         }
     }
 
@@ -445,7 +453,7 @@ public static class Probe
             var node = stack.Pop();
             if (node is T t)
                 found.Add(t);
-            foreach (var child in node.GetChildren())
+            foreach (var child in Enumerable.Reverse(node.GetChildren()))
                 stack.Push(child);
         }
         return found;
