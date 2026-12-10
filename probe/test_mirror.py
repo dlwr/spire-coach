@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mirror import Mirror, open_engine, parse, rpc  # noqa: E402
+from mirror import Mirror, match_labels, open_engine, parse, rpc  # noqa: E402
 
 BASE = {"mode": "run", "character": "IRONCLAD", "ascension": 0, "labels": True, "route_summary": True, "obs_format": 28}
 
@@ -26,6 +26,14 @@ def reach_after_combat_save(env, seed: str) -> tuple[dict, bytes]:
             if parse(raw).decision.name == "REWARDS":
                 return json.loads(sv), raw
         raw = rpc(env, {"op": "step", "action": 0})
+
+
+class MatchLabelsTest(unittest.TestCase):
+    def test_maps_each_label_to_the_engine_candidate_in_order(self):
+        self.assertEqual(match_labels(["选 B", "选 A", "选 A"], ["选 A", "选 B", "选 A", "确认"]), [1, 0, 2])
+
+    def test_fails_when_a_label_is_missing(self):
+        self.assertIsNone(match_labels(["选 A", "选 A"], ["选 A", "选 B"]))
 
 
 class MirrorTest(unittest.TestCase):
@@ -50,6 +58,26 @@ class MirrorTest(unittest.TestCase):
 
     def test_locate_follows_out_of_combat_actions_from_the_save(self):
         self.assertEqual(self.mirror.locate(self.card_reward), [0])
+
+    def test_locate_labels_finds_the_screen_and_maps_the_candidates(self):
+        labels = parse(self.card_reward).labels
+        self.assertEqual(self.mirror.locate_labels("CARD_REWARD", [labels[-1], labels[0]]), [len(labels) - 1, 0])
+        self.assertEqual(self.mirror.path, [0])
+
+    def test_locate_labels_tells_same_screens_apart_by_the_player(self):
+        game = open_engine()
+        try:
+            reach_after_combat_save(game, "MT1")
+            rpc(game, {"op": "step", "action": 0})
+            rewards = parse(rpc(game, {"op": "step", "action": 1}))
+            player = json.loads(rpc(game, {"op": "player"}))["snapshot"]
+        finally:
+            game.close()
+        self.mirror.locate_labels(rewards.decision.name, list(rewards.labels), player)
+        self.assertEqual(self.mirror.path, [0, 1])
+
+    def test_locate_labels_gives_up_when_no_screen_has_the_labels(self):
+        self.assertIsNone(self.mirror.locate_labels("CARD_REWARD", ["拿 NO_SUCH_CARD"]))
 
     def test_locate_gives_up_on_a_frame_from_another_run(self):
         other = open_engine()

@@ -7,6 +7,7 @@ MOD が送ってきた観測フレームとバイト単位で一致する局面�
 """
 from __future__ import annotations
 
+import json
 import sys
 from collections import deque
 from pathlib import Path
@@ -36,6 +37,19 @@ def rpc(env: envmod.Sts2Env, req: dict) -> bytes:
     return raw
 
 
+def match_labels(mine: list[str], theirs: list[str]) -> list[int] | None:
+    """mine の各ラベルを、theirs の同じラベルに前から順に割り当てた添字（割り当てられないものがあれば None）。"""
+    used: set[int] = set()
+    out = []
+    for lb in mine:
+        i = next((j for j, t in enumerate(theirs) if t == lb and j not in used), None)
+        if i is None:
+            return None
+        used.add(i)
+        out.append(i)
+    return out
+
+
 def key(frame: bytes) -> bytes:
     return frame[:48] + bytes(8) + frame[56:]
 
@@ -54,6 +68,23 @@ class Mirror:
 
     def locate(self, target: bytes) -> list[int] | None:
         """直前に一致した局面から局外の候補をたどり、target と一致する局面への手順を返す（見つからなければ None）。"""
+        return self._search(lambda path, raw: path if not diff(raw, target) else None)
+
+    def locate_labels(self, kind: str, labels: list[str], player: str | None = None) -> list[int] | None:
+        """種類が kind で、候補に labels がすべてある局面を探し、labels の各要素に当たる候補の添字を返す。
+        MOD がフレームを作らない画面用。MOD の候補はエンジンの候補の一部でよい（ポーションや離脱などを省ける）。
+        候補が同じ局面（カード報酬でどれを取っても次の報酬画面は同じ、など）は player（エンジンの {"op":"player"} と同じ形の
+        プレイヤーのスナップショット）で見分ける。"""
+        def match(path: list[int], raw: bytes):
+            o = parse(raw)
+            if o.decision.name != kind or (pick := match_labels(labels, list(o.labels))) is None:
+                return None
+            if player is not None and json.loads(json.loads(rpc(self.env, {"op": "player"}))["snapshot"]) != json.loads(player):
+                return None
+            return pick
+        return self._search(match)
+
+    def _search(self, match):
         if self.path is None:
             return None
         seen: set[bytes] = set()
@@ -64,9 +95,9 @@ class Mirror:
             if key(raw) in seen:
                 continue
             seen.add(key(raw))
-            if not diff(raw, target):
+            if (found := match(path, raw)) is not None:
                 self.path = path
-                return path
+                return found
             o = parse(raw)
             if o.decision.name not in STOP or not path:
                 queue.extend(path + [i] for i in range(o.num_actions))
