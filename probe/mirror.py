@@ -58,6 +58,7 @@ class Mirror:
     def __init__(self, env: envmod.Sts2Env, base: dict, max_nodes: int = 2000):
         self.env, self.base, self.max_nodes = env, base, max_nodes
         self.path: list[int] | None = None
+        self.player_diff: list[str] = []
 
     def load(self, save: dict) -> None:
         rpc(self.env, dict(self.base, op="reset", save=save, snapshot=0))
@@ -79,8 +80,11 @@ class Mirror:
             o = parse(raw)
             if o.decision.name != kind or (pick := match_labels(labels, list(o.labels))) is None:
                 return None
-            if player is not None and json.loads(json.loads(rpc(self.env, {"op": "player"}))["snapshot"]) != json.loads(player):
-                return None
+            if player is not None:
+                mine, theirs = json.loads(player), json.loads(json.loads(rpc(self.env, {"op": "player"}))["snapshot"])
+                if mine != theirs:
+                    self.player_diff = sorted(k for k in mine.keys() | theirs.keys() if mine.get(k) != theirs.get(k))
+                    return None
             return pick
         return self._search(match)
 

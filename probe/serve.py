@@ -110,7 +110,9 @@ def main() -> None:
                 want = json.loads(body)
                 pick = guarded(lambda: mirror.locate_labels(want["kind"], want["labels"], want.get("player")))
                 if pick is None:
-                    print(f"[{want['kind']}] ミラー不一致  {' / '.join(want['labels'])}", flush=True)
+                    print(f"[{want['kind']}] ミラー不一致  {' / '.join(want['labels'])}"
+                          + (f"（文言は合うがプレイヤーの {', '.join(mirror.player_diff)} が違う）" if mirror.player_diff else ""), flush=True)
+                    mirror.player_diff = []
                     return self.reply({"p": None, "v": None, "dv": None})
                 frame = mirror.frame(mirror.path)
             else:
