@@ -1,0 +1,17 @@
+{
+  "id": "SpireCoachProbe",
+  "name": "spire-coach probe",
+  "author": "dlwr",
+  "description": "選択画面の候補を読み、候補ごとのバッジを重ねる検証用 MOD",
+  "version": "0.0.1",
+  "has_pck": false,
+  "has_dll": true,
+  "affects_gameplay": false,
+  "min_game_version": "0.114.0",
+  "dependencies": [
+    {
+      "id": "STS2-RitsuLib",
+      "min_version": "0.6.16"
+    }
+  ]
+}
