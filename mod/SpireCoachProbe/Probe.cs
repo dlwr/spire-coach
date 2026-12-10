@@ -593,6 +593,9 @@ public static class Probe
             badge.Position = anchor is Control { } c && anchor is NPotionHolder
                 ? origin + new Vector2(c.Size.X / 2 - badge.Size.X / 2, c.Size.Y + 4 + stack * (badge.Size.Y + 2))
                 : origin + new Vector2(-badge.Size.X / 2, -40);
+            var view = anchor.GetViewportRect().Size;
+            badge.Position = new Vector2(Mathf.Clamp(badge.Position.X, 4, Math.Max(4, view.X - badge.Size.X - 4)),
+                                         Mathf.Clamp(badge.Position.Y, 4, Math.Max(4, view.Y - badge.Size.Y - 4)));
         }
     }
 
