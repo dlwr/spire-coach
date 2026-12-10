@@ -1,0 +1,46 @@
+diff --git i/game-v0.114.0/engine/Sts2Headless/HeadlessRun.cs w/game-v0.114.0/engine/Sts2Headless/HeadlessRun.cs
+index e0b97d3..12aa4eb 100644
+--- i/game-v0.114.0/engine/Sts2Headless/HeadlessRun.cs
++++ w/game-v0.114.0/engine/Sts2Headless/HeadlessRun.cs
+@@ -24,6 +24,9 @@ public static class HeadlessRun
+     /// </summary>
+     public static int BonusHp;
+ 
++    /// <summary>spire-coach：实机的解锁状态（reset 带 "unlock_state"，不带为全解锁）。</summary>
++    public static UnlockState Unlocks = UnlockState.all;
++
+     /// <summary>建立一局（到 Launch 为止，不进入第一幕）：全解锁、无修改器，模式按 Mode（默认标准模式）。</summary>
+     public static async Task CreateRun(string characterId, int ascension, string seed)
+     {
+@@ -32,8 +35,8 @@ public static class HeadlessRun
+         // 同游戏 StartRunLobby.BeginRunLocally：64 位哈希（XxHash64）原样传给 Rng(ulong, string)。
+         // 原来先转 (uint) 截掉了高 32 位，等于换了个种子，第一幕约一半与实机不同（2026-10-31 实机对照，决策记录 227）
+         var actRng = new Rng(StringHelper.GetDeterministicHashCode(seed), "act_selection");
+-        var acts = ActModel.GetRandomList(actRng, UnlockState.all, isMultiplayer: false).ToList();
+-        var player = Player.CreateForNewRun(character, UnlockState.all, 1uL);
++        var acts = ActModel.GetRandomList(actRng, Unlocks, isMultiplayer: false).ToList();
++        var player = Player.CreateForNewRun(character, Unlocks, 1uL);
+         var state = RunState.CreateForNewRun(new[] { player }, acts.Select(a => a.ToMutable()).ToList(),
+             Array.Empty<ModifierModel>(), Mode, isCustom: false, ascension, seed);   // v0.113.0 加了 isCustom（选角色界面的普通局传 false）
+         RunManager.Instance.SetUpNewSingleplayer(state, shouldSave: false);
+diff --git i/game-v0.114.0/engine/Sts2Headless/Server.cs w/game-v0.114.0/engine/Sts2Headless/Server.cs
+index bf2e7f1..79cf5a9 100644
+--- i/game-v0.114.0/engine/Sts2Headless/Server.cs
++++ w/game-v0.114.0/engine/Sts2Headless/Server.cs
+@@ -224,6 +224,16 @@ public static class Server
+                         int bonusHp = req.TryGetProperty("bonus_hp", out var bhp) && bhp.ValueKind == JsonValueKind.Number ? bhp.GetInt32() : 0;
+                         if (bonusHp is < 0 or > 500) throw new ArgumentException($"bonus_hp 须在 0–500，收到 {bonusHp}");
+                         HeadlessRun.BonusHp = bonusHp;
++                        HeadlessRun.Unlocks = req.TryGetProperty("unlock_state", out var ust) && ust.ValueKind == JsonValueKind.Object
++                            ? MegaCrit.Sts2.Core.Unlocks.UnlockState.FromSerializable(new MegaCrit.Sts2.Core.Unlocks.SerializableUnlockState
++                            {
++                                UnlockedEpochs = ust.GetProperty("unlocked_epochs").EnumerateArray().Select(x => x.GetString()!).ToList(),
++                                EncountersSeen = ust.GetProperty("encounters_seen").EnumerateArray().Select(x => MegaCrit.Sts2.Core.Models.ModelId.Deserialize(x.GetString()!)).ToList(),
++                                NumberOfRuns = ust.GetProperty("number_of_runs").GetInt32(),
++                            })
++                            : MegaCrit.Sts2.Core.Unlocks.UnlockState.all;
++                        // 实机开局会按解锁状态调整 Boss 的出现顺序（RunManager.ShouldApplyTutorialModifications），测试模式下被跳过
++                        MegaCrit.Sts2.Core.Runs.RunManager.Instance.ForceDiscoveryOrderModifications = HeadlessRun.Unlocks != MegaCrit.Sts2.Core.Unlocks.UnlockState.all;
+                         // 整局可带 "act_start"（开幕快照，见 ActStart）：从那一幕开局
+                         ActStartSnapshot? actStart = mode != "combat" && req.TryGetProperty("act_start", out var ast) && ast.ValueKind == JsonValueKind.Object
+                             ? ast.Deserialize<ActStartSnapshot>(JsonOptions) : null;
