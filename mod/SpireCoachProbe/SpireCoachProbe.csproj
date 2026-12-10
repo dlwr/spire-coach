@@ -4,20 +4,31 @@
     <OutputType>Library</OutputType>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <LangVersion>13.0</LangVersion>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Sts2Dir Condition="'$(Sts2Dir)' == ''">$(MSBuildProgramFiles32)\Steam\steamapps\common\Slay the Spire 2</Sts2Dir>
     <Sts2DataDir Condition="'$(Sts2DataDir)' == ''">$(Sts2Dir)\data_sts2_windows_x86_64</Sts2DataDir>
+    <AlphaDefectEngine Condition="'$(AlphaDefectEngine)' == ''">$(USERPROFILE)\ghq\github.com\hmty-CHEN\AlphaDefect-Public\game-v0.114.0\engine</AlphaDefectEngine>
     <ModOutputDir>$(Sts2Dir)\mods\$(MSBuildProjectName)\</ModOutputDir>
     <CopyModOnBuild Condition="'$(CopyModOnBuild)' == ''">false</CopyModOnBuild>
+    <!-- AlphaDefect の観測コードはエンジン本体の警告設定で書かれている -->
+    <NoWarn>$(NoWarn);CS8600;CS8601;CS8602;CS8603;CS8604;CS8618;CS8619;CS8620;CS8625;CS0162;CS0168;CS0219;CS0414;CS0649</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
     <Reference Include="sts2" HintPath="$(Sts2DataDir)\sts2.dll" Private="false" />
     <Reference Include="GodotSharp" HintPath="$(Sts2DataDir)\GodotSharp.dll" Private="false" />
+    <Reference Include="0Harmony" HintPath="$(Sts2DataDir)\0Harmony.dll" Private="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="$(AlphaDefectEngine)\Sts2Headless\Engine\Obs\**\*.cs" LinkBase="AlphaDefect\Obs" />
+    <Compile Include="$(AlphaDefectEngine)\Sts2Headless\Engine\Compat\**\*.cs" LinkBase="AlphaDefect\Compat" />
+    <Compile Include="$(AlphaDefectEngine)\Sts2Headless\Engine\Observation.cs;$(AlphaDefectEngine)\Sts2Headless\Engine\ObservationOracle.cs;$(AlphaDefectEngine)\Sts2Headless\Engine\Decision.cs;$(AlphaDefectEngine)\Sts2Headless\Engine\Vocab.cs" LinkBase="AlphaDefect" />
   </ItemGroup>
 
   <Target Name="CopyMod" AfterTargets="Build" Condition="'$(CopyModOnBuild)' == 'true'">
     <MakeDir Directories="$(ModOutputDir)" />
-    <Copy SourceFiles="$(TargetPath);$(MSBuildProjectDirectory)\$(MSBuildProjectName).json" DestinationFolder="$(ModOutputDir)" />
+    <Copy SourceFiles="$(TargetPath);$(MSBuildProjectDirectory)\$(MSBuildProjectName).json;$(AlphaDefectEngine)\catalog\vocab.txt;$(AlphaDefectEngine)\catalog\aliases.txt;$(AlphaDefectEngine)\..\..\LICENSE;$(AlphaDefectEngine)\..\..\NOTICE.md" DestinationFolder="$(ModOutputDir)" />
   </Target>
 </Project>

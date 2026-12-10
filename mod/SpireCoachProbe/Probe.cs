@@ -1,10 +1,22 @@
+using HttpClient = System.Net.Http.HttpClient;
+using ByteArrayContent = System.Net.Http.ByteArrayContent;
+using System.Text.Json;
 using Godot;
+using HarmonyLib;
+using MegaCrit.Sts2.Core.Entities.CardRewardAlternatives;
+using MegaCrit.Sts2.Core.Entities.Cards;
+using MegaCrit.Sts2.Core.Entities.Potions;
 using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Modding;
+using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
+using MegaCrit.Sts2.Core.Nodes.Screens;
 using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
 using MegaCrit.Sts2.Core.Nodes.Screens.Map;
 using MegaCrit.Sts2.Core.Nodes.Screens.Overlays;
+using MegaCrit.Sts2.Core.Rewards;
+using MegaCrit.Sts2.Core.Runs;
+using Sts2Headless;
 
 namespace SpireCoachProbe;
 
@@ -12,21 +24,53 @@ namespace SpireCoachProbe;
 public static class Probe
 {
     private const string Tag = "[SpireCoachProbe]";
+    private const string Server = "http://127.0.0.1:8765";
     private const ulong ScanIntervalMs = 200;
 
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(10) };
     private static CanvasLayer? _layer;
     private static readonly List<(CanvasItem Anchor, PanelContainer Badge)> Badges = [];
     private static string _signature = "";
     private static ulong _nextScanMs;
+    private static int? _obsFormat;
+    private static Task<int?>? _formatRequest;
+    private static (string Signature, List<CanvasItem> Anchors, float[] P)? _evaluated;
 
     public static void Initialize()
     {
+        var modDir = Path.Combine(Path.GetDirectoryName(OS.GetExecutablePath())!, "mods", "SpireCoachProbe");
+        Vocab.Load(Path.Combine(modDir, "vocab.txt"));
+        Observation.RouteSummary = true;
+        PatchRewards(new Harmony("dlwr.spire-coach.probe"));
+
         var tree = (SceneTree)Engine.GetMainLoop();
         _layer = new CanvasLayer { Layer = 128, Name = "SpireCoachProbeOverlay" };
         tree.Root.CallDeferred(Node.MethodName.AddChild, _layer);
         tree.Connect(SceneTree.SignalName.ProcessFrame, Callable.From(OnFrame));
         tree.Root.Connect(Window.SignalName.WindowInput, Callable.From<InputEvent>(OnInput));
-        GD.Print($"{Tag} initialized");
+        GD.Print($"{Tag} initialized, vocab {Vocab.Count}");
+    }
+
+    // カード報酬の観測には、同じ報酬画面でまだ取っていない報酬も載る（エンジンの RewardsFlow と同じ情報を実機から拾う）
+    private static void PatchRewards(Harmony h)
+    {
+        h.Patch(AccessTools.Method(typeof(NRewardsScreen), nameof(NRewardsScreen.ShowScreen)),
+            prefix: new HarmonyMethod(typeof(Probe), nameof(OnRewardsShown)));
+        h.Patch(AccessTools.Method(typeof(RewardsSetSynchronizer), nameof(RewardsSetSynchronizer.SelectLocalReward)),
+            prefix: new HarmonyMethod(typeof(Probe), nameof(OnRewardSelected)));
+    }
+
+    private static void OnRewardsShown(RewardsSet set)
+    {
+        RewardsFlow.ActiveSet = set;
+        RewardsFlow.ActiveChoice = null;
+        RewardsFlow.Attempted.Clear();
+    }
+
+    private static void OnRewardSelected(Reward __0)
+    {
+        RewardsFlow.ActiveChoice = __0;
+        RewardsFlow.Attempted.Add(__0);
     }
 
     private static void OnInput(InputEvent e)
@@ -57,58 +101,166 @@ public static class Probe
 
     private static void Scan()
     {
-        var candidates = ReadCandidates(out string screen);
-        string signature = screen + "|" + string.Join(",", candidates.Select(c => c.Label));
+        if (_evaluated is { } ev && ev.Signature == _signature)
+        {
+            _evaluated = null;
+            Rebuild(ev.Anchors.Select((a, i) => (a, $"p {ev.P[i]:0.00}")).ToList());
+        }
+
+        if (_obsFormat == null)
+        {
+            _formatRequest ??= FetchFormat();
+            if (!_formatRequest.IsCompleted)
+                return;
+            _obsFormat = _formatRequest.Result;
+            _formatRequest = null;
+            if (_obsFormat == null)
+                return;
+            Observation.FormatOverride = _obsFormat;
+            GD.Print($"{Tag} obs_format {_obsFormat}");
+        }
+
+        var (decision, anchors) = ReadDecision();
+        string signature = decision == null ? "" : decision.Kind + "|" + string.Join(",", decision.Choices.Select(c => c.Label));
         if (signature == _signature)
             return;
         _signature = signature;
-        if (candidates.Count > 0)
-            GD.Print($"{Tag} {screen}: {string.Join(" / ", candidates.Select(c => c.Label))}");
-        Rebuild(candidates);
+        Rebuild([]);
+        if (decision == null)
+            return;
+
+        var obs = Observation.Build(new RunSession(), decision, labels: true);
+        var s = RunSession.State;
+        var unlocks = s.Players[0].UnlockState.ToSerializable();
+        var meta = new Dictionary<string, object>
+        {
+            // エンジンは既定で全解放のランを作るので、同じシードでも幕やネオーの選択肢が変わる
+            ["unlock_state"] = new Dictionary<string, object>
+            {
+                ["unlocked_epochs"] = unlocks.UnlockedEpochs,
+                ["encounters_seen"] = unlocks.EncountersSeen.Select(id => id.ToString()).ToList(),
+                ["number_of_runs"] = unlocks.NumberOfRuns,
+            },
+            ["character"] = s.Players[0].Character.Id.Entry,
+            ["ascension"] = s.AscensionLevel,
+            ["seed"] = s.Rng.StringSeed,
+            ["act"] = s.CurrentActIndex,
+            ["floor"] = s.TotalFloor,
+            ["labels"] = decision.Choices.Select(c => c.Label).ToList(),
+        };
+        GD.Print($"{Tag} {decision.Kind}: {string.Join(" / ", meta["labels"] as List<string>)}");
+        _ = Evaluate(signature, anchors, obs.Serialize(), meta);
     }
 
-    private static List<(CanvasItem Anchor, string Label)> ReadCandidates(out string screen)
+    private static async Task<int?> FetchFormat()
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(await Http.GetStringAsync($"{Server}/config"));
+            return doc.RootElement.GetProperty("obs_format").GetInt32();
+        }
+        catch (Exception ex)
+        {
+            GD.PrintErr($"{Tag} server {Server} unreachable: {ex.Message}");
+            _nextScanMs = Time.GetTicksMsec() + 5000;
+            return null;
+        }
+    }
+
+    private static async Task Evaluate(string signature, List<CanvasItem> anchors, byte[] frame, Dictionary<string, object> meta)
+    {
+        try
+        {
+            var content = new ByteArrayContent(frame);
+            content.Headers.Add("X-Meta", Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(meta)));
+            var res = await Http.PostAsync($"{Server}/evaluate", content);
+            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
+            var p = doc.RootElement.GetProperty("p").EnumerateArray().Select(x => x.GetSingle()).ToArray();
+            GD.Print($"{Tag} V(s) {doc.RootElement.GetProperty("v").GetSingle():+0.000;-0.000} p {string.Join(" ", p.Select(x => x.ToString("0.000")))}");
+            _evaluated = (signature, anchors, p);
+        }
+        catch (Exception ex)
+        {
+            GD.PrintErr($"{Tag} evaluate failed: {ex.Message}");
+        }
+    }
+
+    // 候補の並びと文言はエンジンの RunSession.MapDecision / CardRewardDecision と同じにする（フレームをバイト単位で比べるため）
+    private static (Decision? Decision, List<CanvasItem> Anchors) ReadDecision()
     {
         var overlay = NOverlayStack.Instance?.Peek();
         var map = NMapScreen.Instance;
         bool mapOpen = map != null && map.IsOpen;
 
         if (!mapOpen && overlay is NCardRewardSelectionScreen cardScreen)
-        {
-            screen = "card_reward";
-            return FindAll<NCardHolder>(cardScreen)
-                .Where(h => h.CardModel != null && h.IsVisibleInTree())
-                .OrderBy(h => h.GlobalPosition.X)
-                .Select(h => ((CanvasItem)h, h.CardModel!.Id.Entry))
-                .ToList();
-        }
-
+            return CardRewardDecision(cardScreen);
         if (mapOpen)
-        {
-            screen = "map";
-            return FindAll<NMapPoint>(map!)
-                .Where(p => p.State == MapPointState.Travelable && p.Point != null)
-                .OrderBy(p => p.Point!.coord.col)
-                .Select(p => ((CanvasItem)p, $"({p.Point!.coord.col},{p.Point.coord.row}) {p.Point.PointType}"))
-                .ToList();
-        }
-
-        screen = "none";
-        return [];
+            return MapDecision(map!);
+        return (null, []);
     }
 
-    private static void Rebuild(List<(CanvasItem Anchor, string Label)> candidates)
+    private static (Decision?, List<CanvasItem>) MapDecision(NMapScreen screen)
+    {
+        var s = RunSession.State;
+        var nodes = FindAll<NMapPoint>(screen).Where(n => n.Point != null).ToDictionary(n => n.Point!, n => n);
+        var d = new Decision(DecisionKind.Map);
+        var anchors = new List<CanvasItem>();
+        foreach (var p in RunSessionMap.Travelable(s).OrderBy(p => p.coord.col))
+        {
+            if (!nodes.TryGetValue(p, out var node))
+                return (null, []);
+            d.Add(ActionKind.MapMove, $"→ ({p.coord.col},{p.coord.row}) {p.PointType}", () => { }, a: p);
+            anchors.Add(node);
+        }
+        var me = s.Players[0];
+        if (me.CanUseOrRemovePotions && !me.Creature.IsDead)
+            foreach (var p in me.Potions.Where(p => !p.IsQueued && p.PassesCustomUsabilityCheck && p.Usage == PotionUsage.AnyTime))
+                if (p.IsValidTarget(me.Creature) || p.IsValidTarget(null))
+                    d.Add(ActionKind.UsePotion, "用 " + p.Id.Entry, () => { }, a: p);
+        return d.Choices.Count == 0 ? (null, []) : (d, anchors);
+    }
+
+    private static (Decision?, List<CanvasItem>) CardRewardDecision(NCardRewardSelectionScreen screen)
+    {
+        var cards = Traverse.Create(screen).Field<IReadOnlyList<CardCreationResult>>("_options").Value;
+        var alts = Traverse.Create(screen).Field<IReadOnlyList<CardRewardAlternative>>("_extraOptions").Value;
+        if (cards == null || cards.Count == 0)
+            return (null, []);
+        var d = new Decision(DecisionKind.CardReward);
+        if (RewardsFlow.ActiveSet is { } set)
+            foreach (var r in RewardsFlow.Unclaimed(set, RewardsFlow.ActiveAttempted, RewardsFlow.ActiveChoice))
+            {
+                d.Shown.Add((r, Zone.Offer, 0));
+                if (r is CardReward other)
+                {
+                    var z = Observation.RewardZone(set, other);
+                    foreach (var c in other.Cards) d.Shown.Add((c, z, 0));
+                }
+            }
+        var holders = FindAll<NCardHolder>(screen).Where(h => h.CardModel != null).ToList();
+        var anchors = new List<CanvasItem>();
+        foreach (var c in cards)
+        {
+            d.Add(ActionKind.PickCardReward, "拿 " + c.Card.Id.Entry, () => { }, a: c.Card);
+            if (holders.FirstOrDefault(h => h.CardModel == c.Card) is not { } holder)
+                return (null, []);
+            anchors.Add(holder);
+        }
+        foreach (var alt in alts ?? [])
+            d.Add(ActionKind.CardRewardAlt, alt.OptionId, () => { }, key: Vocab.Alt(alt.OptionId));
+        return (d, anchors);
+    }
+
+    private static void Rebuild(List<(CanvasItem Anchor, string Label)> badges)
     {
         foreach (var (_, badge) in Badges)
             badge.QueueFree();
         Badges.Clear();
         if (_layer == null)
             return;
-
-        for (int i = 0; i < candidates.Count; i++)
+        foreach (var (anchor, label) in badges)
         {
-            var (anchor, label) = candidates[i];
-            var badge = MakeBadge($"#{i + 1} {label}");
+            var badge = MakeBadge(label);
             _layer.AddChild(badge);
             Badges.Add((anchor, badge));
         }
