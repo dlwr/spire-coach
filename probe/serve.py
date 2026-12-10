@@ -1,6 +1,6 @@
 """MOD から観測フレームを受け取り、AlphaDefect の重みで候補ごとの p と状態の V を返す localhost サーバー。
 
-    GET  /config    → {"obs_format": N}（MOD はこの形式でエンコードする）
+    GET  /config?character=DEFECT → {"obs_format": N}（MOD はそのキャラの重みの形式でエンコードする）
     POST /save      本文は実機が書いたランのセーブ（JSON）。ミラーをそこから読み込み直す
     POST /evaluate  本文は観測フレーム（Observation.Serialize のバイト列）、X-Meta に base64 の JSON
                     → {"p": [...], "v": V(s), "dv": [...] または null}。dv はミラーが追従できたときだけ（一歩先が戦闘の候補は null）。
@@ -8,7 +8,8 @@
                     ミラーでその候補を持つ局面を探し、ミラーのフレームで評価して、labels の順に返す（見つからなければ p も null）
                     受け取ったフレームとセーブは --frames に、判断ごとの p・ΔV と実際の選択は --review に残す
 
-    .venv\\Scripts\\python.exe -I probe/serve.py --ckpt <AD>\\weights\\files_v6\\ironclad_ema_v24782.pt
+    .venv\\Scripts\\python.exe -I probe/serve.py --ckpt <AD>\\weights\\files_v6\\ironclad_ema_v24782.pt --ckpt DEFECT=<AD>\\weights\\files\\student_e_v165018.pt
+    重みはキャラごとに置き、セーブと評価のキャラで切り替える（キャラ名を持たない古い重みは DEFECT=パス のように書く）
 """
 from __future__ import annotations
 
@@ -29,7 +30,7 @@ from offcombat import AD_DEFAULT, verify_sha256  # noqa: E402
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--ad", type=Path, default=AD_DEFAULT)
-    ap.add_argument("--ckpt", type=Path, required=True)
+    ap.add_argument("--ckpt", action="append", required=True)
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--frames", type=Path, default=Path("out/frames"))
     ap.add_argument("--review", type=Path, default=Path("out/review.jsonl"))
@@ -48,12 +49,32 @@ def main() -> None:
     from mirror import Mirror, match_optional, open_engine
     from review import Review
 
-    verify_sha256(a.ckpt, a.ad)
-    net, blob = load_net(str(a.ckpt))
-    fmt = int(blob["obs_format"])
-    attend = bool(net.cfg.macro_attend)
+    nets: dict[str, tuple] = {}
+    for spec in a.ckpt:
+        char, _, path = spec.rpartition("=") if "=" in spec and spec.split("=", 1)[0].isupper() else ("", "", spec)
+        ckpt = Path(path)
+        verify_sha256(ckpt, a.ad)
+        net, blob = load_net(str(ckpt))
+        char = char or str(blob.get("character") or "")
+        if not char:
+            sys.exit(f"{ckpt.name} にキャラ名が無い。DEFECT={ckpt} のように書く")
+        nets[char] = (net, int(blob["obs_format"]), bool(net.cfg.macro_attend), ckpt.name)
+    current = [next(iter(nets))]
+
+    def model():
+        return nets[current[0]]
+
+    def switch(char: str) -> None:
+        char = char.removeprefix("CHARACTER.")
+        if char in nets and char != current[0]:
+            current[0] = char
+            print(f"[{char}] 重みを {nets[char][3]} に切り替えた", flush=True)
+        elif char not in nets:
+            print(f"[{char}] このキャラの重みが無いので {current[0]} の重みで評価する", flush=True)
+        mirror.base["obs_format"] = model()[1]
+
     a.frames.mkdir(parents=True, exist_ok=True)
-    mirror = Mirror(open_engine(), {"mode": "run", "labels": True, "route_summary": True, "obs_format": fmt,
+    mirror = Mirror(open_engine(), {"mode": "run", "labels": True, "route_summary": True, "obs_format": model()[1],
                                     # 実機では金貨と遺物も自分で取るので、エンジンにも自動で取らせない（取らせると報酬画面とプレイヤーが実機と合わない）
                                     "auto_gold": False, "auto_relics": False})
     salts = list(range(1, a.salts + 1))
@@ -61,6 +82,7 @@ def main() -> None:
 
     def values(frames: list[bytes]) -> list[float]:
         obs = [parse(f) for f in frames]
+        net, _, attend, _ = model()
         b = collate_ragged(Ragged.from_obs(obs, np.full(len(obs), MODE_RUN)), attend=attend).to("cpu")
         with torch.no_grad():
             return net(b)[1].float().tolist()
@@ -83,7 +105,7 @@ def main() -> None:
 
     def stem(kind: str) -> Path:
         return a.frames / f"{time.strftime('%Y%m%d-%H%M%S')}-{kind}"
-    print(f"{a.ckpt.name}: obs_format {fmt}, http://127.0.0.1:{a.port}", flush=True)
+    print(", ".join(f"{c} {n[3]} (obs_format {n[1]})" for c, n in nets.items()) + f", http://127.0.0.1:{a.port}", flush=True)
 
     class Handler(BaseHTTPRequestHandler):
         def reply(self, body: dict) -> None:
@@ -95,15 +117,18 @@ def main() -> None:
             self.wfile.write(data)
 
         def do_GET(self) -> None:
-            if self.path != "/config":
+            path, _, query = self.path.partition("?")
+            if path != "/config":
                 return self.send_error(404)
-            self.reply({"obs_format": fmt})
+            char = dict(kv.partition("=")[::2] for kv in query.split("&") if kv).get("character", current[0])
+            self.reply({"obs_format": nets.get(char, model())[1]})
 
         def do_POST(self) -> None:
             body = self.rfile.read(int(self.headers["Content-Length"]))
             if self.path == "/save":
                 stem("SAVE").with_suffix(".json").write_bytes(body)
                 save = json.loads(body)
+                switch(save["players"][0]["character_id"])
                 review.saved(save)
                 mirror.load(save)
                 pending.clear()
@@ -114,6 +139,8 @@ def main() -> None:
             if self.path != "/evaluate":
                 return self.send_error(404)
             meta = json.loads(base64.b64decode(self.headers.get("X-Meta", "e30=")))
+            if "character" in meta:
+                switch(meta["character"])
             if self.headers.get("Content-Type") == "application/json":
                 want = json.loads(body)
                 pick = guarded(lambda: mirror.locate_labels(want["kind"], want["labels"], want.get("player")))
@@ -129,9 +156,9 @@ def main() -> None:
             if located:
                 review.located(mirror.path)
             o = parse(frame)
-            b = collate_ragged(Ragged.from_obs([o], np.array([MODE_RUN])), attend=attend).to("cpu")
+            b = collate_ragged(Ragged.from_obs([o], np.array([MODE_RUN])), attend=model()[2]).to("cpu")
             with torch.no_grad():
-                logits, v = net(b)
+                logits, v = model()[0](b)
             p = torch.softmax(logits[0, : o.num_actions].float(), -1).tolist()
             record = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "kind": o.decision.name, "act": o.act, "floor": o.floor,
                       "v": float(v[0]), "labels": list(o.labels), "p": p, "dv": None}
