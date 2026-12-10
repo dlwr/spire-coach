@@ -17,6 +17,7 @@ using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.Events;
+using MegaCrit.Sts2.Core.Nodes.Potions;
 using MegaCrit.Sts2.Core.Nodes.RestSite;
 using MegaCrit.Sts2.Core.Nodes.Screens.Shops;
 using MegaCrit.Sts2.Core.Nodes.Screens.TreasureRoomRelic;
@@ -42,14 +43,14 @@ public static class Probe
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30) };
     private static CanvasLayer? _layer;
-    private static readonly List<(CanvasItem Anchor, PanelContainer Badge)> Badges = [];
+    private static readonly List<(CanvasItem Anchor, PanelContainer Badge, int Stack)> Badges = [];
     private static string _signature = "";
     private static ulong _nextScanMs;
     private static int? _obsFormat;
     private static Task<int?>? _formatRequest;
-    private static (string Signature, List<CanvasItem> Anchors, float[] P, float?[]? Dv)? _evaluated;
+    private static (string Signature, List<CanvasItem> Anchors, List<string> Labels, float?[] P, float?[]? Dv)? _evaluated;
     // 一度評価した画面に戻ったときはサーバーに聞き直さない（セーブが書かれたら捨てる）
-    private static readonly Dictionary<string, (float[] P, float?[]? Dv)> Evaluated = [];
+    private static readonly Dictionary<string, (float?[] P, float?[]? Dv)> Evaluated = [];
     // サーバーのミラーはセーブと評価を受け取った順に進むので、送信は 1 本の列に並べる
     private static Task _outbox = Task.CompletedTask;
 
@@ -147,7 +148,9 @@ public static class Probe
         {
             _evaluated = null;
             Evaluated[ev.Signature] = (ev.P, ev.Dv);
-            Rebuild(ev.Anchors.Select((a, i) => (a, $"p {ev.P[i]:0.00}" + (ev.Dv?[i] is { } dv ? $"  ΔV {dv:+0.00;-0.00}" : ""))).ToList());
+            Rebuild(ev.Anchors.Select((a, i) => (a, i)).Where(x => ev.P[x.i] != null)
+                .Select(x => (x.a, (x.a is NPotionHolder ? ev.Labels[x.i].Split(' ')[0] + "  " : "")
+                                   + $"p {ev.P[x.i]:0.00}" + (ev.Dv?[x.i] is { } dv ? $"  ΔV {dv:+0.00;-0.00}" : ""))).ToList());
         }
 
         if (_obsFormat == null)
@@ -163,7 +166,7 @@ public static class Probe
             GD.Print($"{Tag} obs_format {_obsFormat}");
         }
 
-        var (decision, anchors, byLabel) = ReadDecision();
+        var (decision, anchors, byLabel, required) = ReadDecision();
         string signature = decision == null ? "" : decision.Kind + "|" + string.Join(",", decision.Choices.Select(c => c.Label));
         if (signature == _signature)
             return;
@@ -173,7 +176,7 @@ public static class Probe
             return;
         if (Evaluated.TryGetValue(signature, out var known))
         {
-            _evaluated = (signature, anchors, known.P, known.Dv);
+            _evaluated = (signature, anchors, decision.Choices.Select(c => c.Label).ToList(), known.P, known.Dv);
             return;
         }
 
@@ -199,7 +202,12 @@ public static class Probe
         // フレームを作らない画面は、候補の文言とプレイヤーだけ送り、サーバーのミラーのフレームで評価してもらう
         var content = byLabel != null
             ? new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object>
-                { ["kind"] = byLabel, ["labels"] = meta["labels"], ["player"] = PlayerSnapshot(s.Players[0]) }))
+                {
+                    ["kind"] = byLabel,
+                    ["labels"] = (meta["labels"] as List<string>)!.Take(required).ToList(),
+                    ["optional"] = (meta["labels"] as List<string>)!.Skip(required).ToList(),
+                    ["player"] = PlayerSnapshot(s.Players[0]),
+                }))
             : new ByteArrayContent(Observation.Build(new RunSession(), decision, labels: true).Serialize());
         if (byLabel != null)
             content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
@@ -240,19 +248,19 @@ public static class Probe
             GD.Print($"{Tag} ミラー不一致（評価なし）");
             return;
         }
-        var p = doc.RootElement.GetProperty("p").EnumerateArray().Select(x => x.GetSingle()).ToArray();
+        var p = doc.RootElement.GetProperty("p").EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Number ? x.GetSingle() : (float?)null).ToArray();
         var dvs = doc.RootElement.GetProperty("dv");
         float?[]? dv = dvs.ValueKind == JsonValueKind.Array
             ? dvs.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Number ? x.GetSingle() : (float?)null).ToArray()
             : null;
-        GD.Print($"{Tag} V(s) {doc.RootElement.GetProperty("v").GetSingle():+0.000;-0.000} p {string.Join(" ", p.Select(x => x.ToString("0.000")))}"
+        GD.Print($"{Tag} V(s) {doc.RootElement.GetProperty("v").GetSingle():+0.000;-0.000} p {string.Join(" ", p.Select(x => x?.ToString("0.000") ?? "-"))}"
                  + (dv == null ? " (ミラー不一致)" : $" ΔV {string.Join(" ", dv.Select(x => x?.ToString("+0.000;-0.000") ?? "-"))}"));
-        _evaluated = (signature, anchors, p, dv);
+        _evaluated = (signature, anchors, (meta["labels"] as List<string>)!, p, dv);
     }
 
     // 地図とカード報酬は観測フレームを作る（候補の並びと文言はエンジンの RunSession.MapDecision / CardRewardDecision と同じ）。
     // それ以外の画面は候補の文言だけを作り（エンジンの RunSession の同じ画面の文言）、サーバーのミラーで評価する。第 3 要素がその画面の種類
-    private static (Decision?, List<CanvasItem>, string?) ReadDecision()
+    private static (Decision?, List<CanvasItem>, string?, int) ReadDecision()
     {
         var overlay = NOverlayStack.Instance?.Peek();
         var map = NMapScreen.Instance;
@@ -263,7 +271,7 @@ public static class Probe
         if (mapOpen)
             return WithFrame(MapDecision(map!));
         if (CombatManager.Instance.IsInProgress)
-            return (null, [], null);
+            return (null, [], null, 0);
         if (overlay is NCardGridSelectionScreen grid)
         {
             if (RunSession.State.CurrentRoom is MerchantRoom)
@@ -271,7 +279,7 @@ public static class Probe
             return ByLabel("CARD_SELECT", CardSelectChoices(grid));
         }
         if (overlay != null)
-            return (null, [], null);
+            return (null, [], null, 0);
         var root = ((SceneTree)Engine.GetMainLoop()).Root;
         return RunSession.State.CurrentRoom switch
         {
@@ -279,20 +287,41 @@ public static class Probe
             RestSiteRoom => ByLabel("REST_SITE", RestChoices(root)),
             MerchantRoom => ByLabel("SHOP", ShopChoices(root)),
             TreasureRoom => ByLabel("TREASURE", TreasureChoices(root)),
-            _ => (null, [], null),
+            _ => (null, [], null, 0),
         };
     }
 
-    private static (Decision?, List<CanvasItem>, string?) WithFrame((Decision?, List<CanvasItem>) r) => (r.Item1, r.Item2, null);
+    private static (Decision?, List<CanvasItem>, string?, int) WithFrame((Decision?, List<CanvasItem>) r) => (r.Item1, r.Item2, null, 0);
 
-    private static (Decision?, List<CanvasItem>, string?) ByLabel(string kind, List<(string Label, CanvasItem Anchor)> choices)
+    // ポーションの「用」「丢弃」は画面によってエンジンが候補に入れたり入れなかったりするので、合わなくてもよい候補として送る
+    private static (Decision?, List<CanvasItem>, string?, int) ByLabel(string kind, List<(string Label, CanvasItem Anchor)> choices)
     {
         if (choices.Count == 0)
-            return (null, [], null);
+            return (null, [], null, 0);
+        var all = choices.Concat(PotionChoices(use: true, discard: true)).ToList();
         var d = new Decision(DecisionKind.Stuck);
-        foreach (var (label, _) in choices)
+        foreach (var (label, _) in all)
             d.Add(ActionKind.None, label, () => { });
-        return (d, choices.Select(c => c.Anchor).ToList(), kind);
+        return (d, all.Select(c => c.Item2).ToList(), kind, choices.Count);
+    }
+
+    private static List<(string, CanvasItem)> PotionChoices(bool use, bool discard)
+    {
+        var me = RunSession.State.Players[0];
+        var holders = FindAll<NPotionHolder>(((SceneTree)Engine.GetMainLoop()).Root).Where(h => h.Potion?.Model != null).ToList();
+        var outList = new List<(string, CanvasItem)>();
+        if (!me.CanUseOrRemovePotions || me.Creature.IsDead)
+            return outList;
+        foreach (var p in me.Potions.Where(p => !p.IsQueued))
+        {
+            if (holders.FirstOrDefault(h => h.Potion!.Model == p) is not { } holder)
+                continue;
+            if (use && p.PassesCustomUsabilityCheck && p.Usage == PotionUsage.AnyTime && (p.IsValidTarget(me.Creature) || p.IsValidTarget(null)))
+                outList.Add(("用 " + p.Id.Entry, holder));
+            if (discard)
+                outList.Add(("丢弃 " + p.Id.Entry, holder));
+        }
+        return outList;
     }
 
     private static List<(string, CanvasItem)> CardSelectChoices(NCardGridSelectionScreen grid)
@@ -371,6 +400,8 @@ public static class Probe
             foreach (var p in me.Potions.Where(p => !p.IsQueued && p.PassesCustomUsabilityCheck && p.Usage == PotionUsage.AnyTime))
                 if (p.IsValidTarget(me.Creature) || p.IsValidTarget(null))
                     d.Add(ActionKind.UsePotion, "用 " + p.Id.Entry, () => { }, a: p);
+        foreach (var (_, holder) in PotionChoices(use: true, discard: false))
+            anchors.Add(holder);
         return d.Choices.Count == 0 ? (null, []) : (d, anchors);
     }
 
@@ -412,7 +443,7 @@ public static class Probe
 
     private static void Rebuild(List<(CanvasItem Anchor, string Label)> badges)
     {
-        foreach (var (_, badge) in Badges)
+        foreach (var (_, badge, _) in Badges)
             badge.QueueFree();
         Badges.Clear();
         if (_layer == null)
@@ -421,7 +452,7 @@ public static class Probe
         {
             var badge = MakeBadge(label);
             _layer.AddChild(badge);
-            Badges.Add((anchor, badge));
+            Badges.Add((anchor, badge, Badges.Count(b => b.Anchor == anchor)));
         }
     }
 
@@ -445,7 +476,7 @@ public static class Probe
 
     private static void FollowAnchors()
     {
-        foreach (var (anchor, badge) in Badges)
+        foreach (var (anchor, badge, stack) in Badges)
         {
             if (!GodotObject.IsInstanceValid(anchor) || !anchor.IsInsideTree())
             {
@@ -453,7 +484,11 @@ public static class Probe
                 continue;
             }
             badge.Visible = anchor.IsVisibleInTree();
-            badge.Position = anchor.GetGlobalTransformWithCanvas().Origin + new Vector2(-badge.Size.X / 2, -40);
+            var origin = anchor.GetGlobalTransformWithCanvas().Origin;
+            // ポーション枠は画面上端にあるので、バッジを枠の下に縦に並べる
+            badge.Position = anchor is Control { } c && anchor is NPotionHolder
+                ? origin + new Vector2(c.Size.X / 2 - badge.Size.X / 2, c.Size.Y + 4 + stack * (badge.Size.Y + 2))
+                : origin + new Vector2(-badge.Size.X / 2, -40);
         }
     }
 
