@@ -394,9 +394,10 @@ public static class Probe
     private static (Decision?, List<CanvasItem>, string?, int) ByLabel(string kind, List<(string Label, CanvasItem Anchor)> choices,
         IEnumerable<(string, CanvasItem)>? optional = null)
     {
-        if (choices.Count == 0)
-            return (null, [], null, 0);
+        // 報酬画面はポーション枠が満杯だと取れる報酬が無くても、ポーションを捨てるか進むかの判断になる
         var all = choices.Concat(optional ?? []).Concat(PotionChoices(use: true, discard: true)).ToList();
+        if (choices.Count == 0 && (kind != "REWARDS" || all.Count == 0))
+            return (null, [], null, 0);
         var d = new Decision(DecisionKind.Stuck);
         foreach (var (label, _) in all)
             d.Add(ActionKind.None, label, () => { });
