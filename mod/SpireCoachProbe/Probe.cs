@@ -18,8 +18,6 @@ public static class Probe
     private static readonly List<(CanvasItem Anchor, PanelContainer Badge)> Badges = [];
     private static string _signature = "";
     private static ulong _nextScanMs;
-    private static bool _visible = true;
-    private static bool _toggleHeld;
 
     public static void Initialize()
     {
@@ -27,14 +25,22 @@ public static class Probe
         _layer = new CanvasLayer { Layer = 128, Name = "SpireCoachProbeOverlay" };
         tree.Root.CallDeferred(Node.MethodName.AddChild, _layer);
         tree.Connect(SceneTree.SignalName.ProcessFrame, Callable.From(OnFrame));
+        tree.Root.Connect(Window.SignalName.WindowInput, Callable.From<InputEvent>(OnInput));
         GD.Print($"{Tag} initialized");
+    }
+
+    private static void OnInput(InputEvent e)
+    {
+        if (e is not InputEventKey { Pressed: true, Echo: false, PhysicalKeycode: Key.F8 } || _layer == null)
+            return;
+        _layer.Visible = !_layer.Visible;
+        GD.Print($"{Tag} overlay {(_layer.Visible ? "shown" : "hidden")}");
     }
 
     private static void OnFrame()
     {
         try
         {
-            HandleToggle();
             ulong now = Time.GetTicksMsec();
             if (now >= _nextScanMs)
             {
@@ -49,18 +55,6 @@ public static class Probe
         }
     }
 
-    private static void HandleToggle()
-    {
-        bool down = Input.IsPhysicalKeyPressed(Key.F8);
-        if (down && !_toggleHeld && _layer != null)
-        {
-            _visible = !_visible;
-            _layer.Visible = _visible;
-            GD.Print($"{Tag} overlay {(_visible ? "shown" : "hidden")}");
-        }
-        _toggleHeld = down;
-    }
-
     private static void Scan()
     {
         var candidates = ReadCandidates(out string screen);
@@ -68,7 +62,7 @@ public static class Probe
         if (signature == _signature)
             return;
         _signature = signature;
-        if (screen != "none")
+        if (candidates.Count > 0)
             GD.Print($"{Tag} {screen}: {string.Join(" / ", candidates.Select(c => c.Label))}");
         Rebuild(candidates);
     }
