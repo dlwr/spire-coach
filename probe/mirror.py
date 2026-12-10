@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import sys
+
+import numpy as np
 import time
 from collections import deque
 from pathlib import Path
@@ -21,6 +23,8 @@ GAME = AD_DEFAULT / "game-v0.114.0"
 sys.path.insert(0, str(GAME / "python"))
 from sts2env import env as envmod  # noqa: E402
 from sts2env.protocol import parse  # noqa: E402
+
+RELIC_TOKEN = 5
 
 STOP = {"COMBAT", "GAME_OVER"}
 
@@ -63,6 +67,28 @@ def match_optional(pick: list[int], optional: list[str], theirs: list[str]) -> l
     return out
 
 
+def loose_equal(a, b) -> bool:
+    """二つの観測が、ヘッダーの手数・勝利数と遺物のカウンター（DisplayAmount）を除いて同じか。
+    レターオープナーなどのカウンターは戦闘が終わっても前の値が残るが、セーブには残らないので読み直すと 0 になる。"""
+    for name, va in vars(a).items():
+        vb = getattr(b, name)
+        if name == "header":
+            va, vb = np.delete(va, [12, 13]), np.delete(vb, [12, 13])
+        elif name == "tok_feats":
+            if va.shape != vb.shape:
+                return False
+            relic = (a.tok_ints[:, 0] == RELIC_TOKEN)[:, None] & (np.arange(va.shape[1]) == 0)[None, :]
+            va, vb = np.where(relic, 0, va), np.where(relic, 0, vb)
+        elif name in ("steps", "combats_won"):
+            continue
+        if isinstance(va, np.ndarray) or isinstance(vb, np.ndarray):
+            if not (np.shape(va) == np.shape(vb) and np.array_equal(va, vb)):
+                return False
+        elif va != vb:
+            return False
+    return True
+
+
 def key(frame: bytes) -> bytes:
     return frame[:48] + bytes(8) + frame[56:]
 
@@ -82,7 +108,8 @@ class Mirror:
 
     def locate(self, target: bytes) -> list[int] | None:
         """直前に一致した局面から局外の候補をたどり、target と一致する局面への手順を返す（見つからなければ None）。"""
-        return self._search(lambda path, raw: path if not diff(raw, target) else None)
+        want = parse(target)
+        return self._search(lambda path, raw: path if not diff(raw, target) or loose_equal(parse(raw), want) else None)
 
     def locate_labels(self, kind: str, labels: list[str], player: str | None = None) -> list[int] | None:
         """種類が kind で、候補に labels がすべてある局面を探し、labels の各要素に当たる候補の添字を返す。

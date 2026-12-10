@@ -5,12 +5,14 @@
 from __future__ import annotations
 
 import json
+
+import numpy as np
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mirror import Mirror, match_labels, match_optional, open_engine, parse, rpc  # noqa: E402
+from mirror import Mirror, loose_equal, match_labels, match_optional, open_engine, parse, rpc  # noqa: E402
 
 BASE = {"mode": "run", "character": "IRONCLAD", "ascension": 0, "labels": True, "route_summary": True, "obs_format": 28}
 
@@ -58,6 +60,20 @@ class MirrorTest(unittest.TestCase):
 
     def test_locate_finds_the_frame_right_after_the_save(self):
         self.assertEqual(self.mirror.locate(self.root), [])
+
+    def test_loose_equal_ignores_relic_counters_left_over_from_combat(self):
+        a, b = parse(self.card_reward), parse(self.card_reward)
+        relic = int(np.flatnonzero(b.tok_ints[:, 0] == 5)[0])
+        b.tok_feats[relic, 0] += 1
+        self.assertTrue(loose_equal(a, b))
+        b.tok_feats[relic, 1] += 1
+        self.assertFalse(loose_equal(a, b))
+
+    def test_loose_equal_does_not_ignore_other_tokens(self):
+        a, b = parse(self.card_reward), parse(self.card_reward)
+        other = int(np.flatnonzero(b.tok_ints[:, 0] != 5)[0])
+        b.tok_feats[other, 0] += 1
+        self.assertFalse(loose_equal(a, b))
 
     def test_locate_follows_out_of_combat_actions_from_the_save(self):
         self.assertEqual(self.mirror.locate(self.card_reward), [0])
