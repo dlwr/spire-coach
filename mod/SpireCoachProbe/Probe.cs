@@ -18,6 +18,7 @@ using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.Events;
 using MegaCrit.Sts2.Core.Nodes.Potions;
+using MegaCrit.Sts2.Core.Nodes.Rewards;
 using MegaCrit.Sts2.Core.Nodes.RestSite;
 using MegaCrit.Sts2.Core.Nodes.Screens.Shops;
 using MegaCrit.Sts2.Core.Nodes.Screens.TreasureRoomRelic;
@@ -278,6 +279,8 @@ public static class Probe
                 _removalOpenedIn = RunSession.State.CurrentRoom;
             return ByLabel("CARD_SELECT", CardSelectChoices(grid));
         }
+        if (overlay is NRewardsScreen rewards)
+            return ByLabel("REWARDS", RewardChoices(rewards), FindAll<NProceedButton>(rewards).Where(b => b.IsVisibleInTree()).Take(1).Select(b => ("离开", (CanvasItem)b)));
         if (overlay != null)
             return (null, [], null, 0);
         var root = ((SceneTree)Engine.GetMainLoop()).Root;
@@ -294,11 +297,12 @@ public static class Probe
     private static (Decision?, List<CanvasItem>, string?, int) WithFrame((Decision?, List<CanvasItem>) r) => (r.Item1, r.Item2, null, 0);
 
     // ポーションの「用」「丢弃」は画面によってエンジンが候補に入れたり入れなかったりするので、合わなくてもよい候補として送る
-    private static (Decision?, List<CanvasItem>, string?, int) ByLabel(string kind, List<(string Label, CanvasItem Anchor)> choices)
+    private static (Decision?, List<CanvasItem>, string?, int) ByLabel(string kind, List<(string Label, CanvasItem Anchor)> choices,
+        IEnumerable<(string, CanvasItem)>? optional = null)
     {
         if (choices.Count == 0)
             return (null, [], null, 0);
-        var all = choices.Concat(PotionChoices(use: true, discard: true)).ToList();
+        var all = choices.Concat(optional ?? []).Concat(PotionChoices(use: true, discard: true)).ToList();
         var d = new Decision(DecisionKind.Stuck);
         foreach (var (label, _) in all)
             d.Add(ActionKind.None, label, () => { });
@@ -322,6 +326,21 @@ public static class Probe
                 outList.Add(("丢弃 " + p.Id.Entry, holder));
         }
         return outList;
+    }
+
+    private static List<(string, CanvasItem)> RewardChoices(NRewardsScreen screen)
+    {
+        var me = RunSession.State.Players[0];
+        return FindAll<NRewardButton>(screen)
+            .Where(b => b.IsVisibleInTree() && b.Reward is { SuccessfullySelected: false } r && !(r is PotionReward && !me.HasOpenPotionSlots))
+            .Select(b => ("领 " + (b.Reward switch
+            {
+                GoldReward => "金币",
+                PotionReward p => "药水 " + p.Potion?.Id.Entry,
+                RelicReward rr => "遗物 " + rr.Relic?.Id.Entry,
+                CardReward => "卡牌奖励",
+                var r => r!.GetType().Name,
+            }), (CanvasItem)b)).ToList();
     }
 
     private static List<(string, CanvasItem)> CardSelectChoices(NCardGridSelectionScreen grid)
