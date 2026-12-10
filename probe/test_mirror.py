@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mirror import Mirror, match_labels, open_engine, parse, rpc  # noqa: E402
+from mirror import Mirror, match_labels, match_optional, open_engine, parse, rpc  # noqa: E402
 
 BASE = {"mode": "run", "character": "IRONCLAD", "ascension": 0, "labels": True, "route_summary": True, "obs_format": 28}
 
@@ -34,6 +34,9 @@ class MatchLabelsTest(unittest.TestCase):
 
     def test_fails_when_a_label_is_missing(self):
         self.assertIsNone(match_labels(["选 A", "选 A"], ["选 A", "选 B"]))
+
+    def test_optional_labels_take_unused_candidates_or_none(self):
+        self.assertEqual(match_optional([1], ["用 X", "丢弃 X", "用 X"], ["买 A", "离开", "丢弃 X", "用 X"]), [1, 3, 2, None])
 
 
 class MirrorTest(unittest.TestCase):

@@ -51,6 +51,18 @@ def match_labels(mine: list[str], theirs: list[str]) -> list[int] | None:
     return out
 
 
+def match_optional(pick: list[int], optional: list[str], theirs: list[str]) -> list[int | None]:
+    """pick の後ろに、optional の各ラベルを theirs のまだ使っていない同じラベルに割り当てた添字（無ければ None）を足す。"""
+    used = set(pick)
+    out: list[int | None] = list(pick)
+    for lb in optional:
+        i = next((j for j, t in enumerate(theirs) if t == lb and j not in used), None)
+        if i is not None:
+            used.add(i)
+        out.append(i)
+    return out
+
+
 def key(frame: bytes) -> bytes:
     return frame[:48] + bytes(8) + frame[56:]
 
