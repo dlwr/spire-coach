@@ -362,7 +362,9 @@ public static class Probe
         {
             if (RunSession.State.CurrentRoom is MerchantRoom)
                 _removalOpenedIn = RunSession.State.CurrentRoom;
-            return ByLabel("CARD_SELECT", CardSelectChoices(grid));
+            return ByLabel("CARD_SELECT", CardSelectChoices(grid),
+                FindAll<NConfirmButton>(grid).Where(b => b.IsVisibleInTree()).Take(1).Select(b => ("确认", (CanvasItem)b))
+                    .Concat(FindAll<NBackButton>(grid).Where(b => b.IsVisibleInTree()).Take(1).Select(b => ("取消", (CanvasItem)b))));
         }
         if (overlay is NRewardsScreen rewards)
             return ByLabel("REWARDS", RewardChoices(rewards), FindAll<NProceedButton>(rewards).Where(b => b.IsVisibleInTree()).Take(1).Select(b => ("离开", (CanvasItem)b)));
