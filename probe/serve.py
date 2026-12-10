@@ -76,6 +76,9 @@ def main() -> None:
         v0 = np.mean(values(base))
         return [None if any(parse(f).decision.name == "COMBAT" for f in c) else float(np.mean(values(c)) - v0) for c in children]
 
+    # p を先に返し、ΔV はあとの /deltav で計算する。その間にセーブや別の評価が来たら、ミラーが動くので ΔV は出さない
+    pending: dict = {}
+
     def stem(kind: str) -> Path:
         return a.frames / f"{time.strftime('%Y%m%d-%H%M%S')}-{kind}"
     print(f"{a.ckpt.name}: obs_format {fmt}, http://127.0.0.1:{a.port}", flush=True)
@@ -101,8 +104,11 @@ def main() -> None:
                 save = json.loads(body)
                 review.saved(save)
                 mirror.load(save)
+                pending.clear()
                 print("[SAVE] ミラーを読み込み直した", flush=True)
                 return self.reply({})
+            if self.path == "/deltav":
+                return self.reply({"dv": self.deltav(json.loads(body)["id"])})
             if self.path != "/evaluate":
                 return self.send_error(404)
             meta = json.loads(base64.b64decode(self.headers.get("X-Meta", "e30=")))
@@ -125,19 +131,35 @@ def main() -> None:
             with torch.no_grad():
                 logits, v = net(b)
             p = torch.softmax(logits[0, : o.num_actions].float(), -1).tolist()
-            dv = guarded(delta_v) if located else None
+            record = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "kind": o.decision.name, "act": o.act, "floor": o.floor,
+                      "v": float(v[0]), "labels": list(o.labels), "p": p, "dv": None}
+            pending.clear()
             if located:
-                review.decided({"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "kind": o.decision.name, "act": o.act, "floor": o.floor,
-                                "v": float(v[0]), "labels": list(o.labels), "p": p, "dv": dv}, mirror.path)
+                review.decided(record, mirror.path)
             st = stem(o.decision.name)
             st.with_suffix(".bin").write_bytes(frame)
-            st.with_suffix(".json").write_text(json.dumps(dict(meta, p=p, v=float(v[0]), dv=dv, path=mirror.path), ensure_ascii=False), encoding="utf-8")
-            print(f"[{o.decision.name}] act {o.act} floor {o.floor} V(s)={float(v[0]):+.3f} {'ミラー一致' if dv is not None else 'ミラー不一致'}  "
-                  + "  ".join(f"{q:.3f}{'' if d is None else f' ΔV {d:+.3f}'} {lb}" for q, d, lb in zip(p, dv or [None] * len(p), o.labels)), flush=True)
+            st.with_suffix(".json").write_text(json.dumps(dict(meta, p=p, v=float(v[0]), path=mirror.path), ensure_ascii=False), encoding="utf-8")
+            print(f"[{o.decision.name}] act {o.act} floor {o.floor} V(s)={float(v[0]):+.3f} {'ミラー一致' if located else 'ミラー不一致'}  "
+                  + "  ".join(f"{q:.3f} {lb}" for q, lb in zip(p, o.labels)), flush=True)
             if pick is not None:
                 pick = match_optional(pick, want.get("optional", []), list(o.labels))
-                p, dv = [None if i is None else p[i] for i in pick], dv and [None if i is None else dv[i] for i in pick]
-            self.reply({"p": p, "v": float(v[0]), "dv": dv})
+            eid = None
+            if located:
+                eid = st.name
+                pending.update(id=eid, record=record, path=mirror.path, pick=pick)
+            self.reply({"p": p if pick is None else [None if i is None else p[i] for i in pick], "v": float(v[0]), "dv": None, "id": eid})
+
+        def deltav(self, eid: str) -> list[float | None] | None:
+            if pending.get("id") != eid:
+                return None
+            record, pick = pending["record"], pending["pick"]
+            dv = guarded(delta_v)
+            pending.clear()
+            if dv is None:
+                return None
+            review.decided(dict(record, dv=dv), mirror.path)
+            print(f"[{record['kind']}] ΔV  " + "  ".join(f"{d:+.3f} {lb}" for d, lb in zip(dv, record["labels"]) if d is not None), flush=True)
+            return dv if pick is None else [None if i is None else dv[i] for i in pick]
 
         def log_message(self, *_: object) -> None:
             pass
