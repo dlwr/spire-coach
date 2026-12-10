@@ -16,6 +16,8 @@ using MegaCrit.Sts2.Core.Nodes.Screens.Map;
 using MegaCrit.Sts2.Core.Nodes.Screens.Overlays;
 using MegaCrit.Sts2.Core.Rewards;
 using MegaCrit.Sts2.Core.Runs;
+using MegaCrit.Sts2.Core.Saves;
+using MegaCrit.Sts2.Core.Saves.Managers;
 using Sts2Headless;
 
 namespace SpireCoachProbe;
@@ -34,14 +36,19 @@ public static class Probe
     private static ulong _nextScanMs;
     private static int? _obsFormat;
     private static Task<int?>? _formatRequest;
-    private static (string Signature, List<CanvasItem> Anchors, float[] P)? _evaluated;
+    private static (string Signature, List<CanvasItem> Anchors, float[] P, float?[]? Dv)? _evaluated;
+    // サーバーのミラーはセーブと評価を受け取った順に進むので、送信は 1 本の列に並べる
+    private static Task _outbox = Task.CompletedTask;
 
     public static void Initialize()
     {
         var modDir = Path.Combine(Path.GetDirectoryName(OS.GetExecutablePath())!, "mods", "SpireCoachProbe");
         Vocab.Load(Path.Combine(modDir, "vocab.txt"));
         Observation.RouteSummary = true;
-        PatchRewards(new Harmony("dlwr.spire-coach.probe"));
+        var harmony = new Harmony("dlwr.spire-coach.probe");
+        PatchRewards(harmony);
+        harmony.Patch(AccessTools.Method(typeof(RunSaveManager), nameof(RunSaveManager.SaveRun), [typeof(SerializableRun), typeof(bool)]),
+            prefix: new HarmonyMethod(typeof(Probe), nameof(OnRunSaved)));
 
         var tree = (SceneTree)Engine.GetMainLoop();
         _layer = new CanvasLayer { Layer = 128, Name = "SpireCoachProbeOverlay" };
@@ -71,6 +78,27 @@ public static class Probe
     {
         RewardsFlow.ActiveChoice = __0;
         RewardsFlow.Attempted.Add(__0);
+    }
+
+    private static void OnRunSaved(SerializableRun __0)
+    {
+        var json = JsonSerializer.SerializeToUtf8Bytes(__0, JsonSerializationUtility.GetTypeInfo<SerializableRun>());
+        Send(async () => await Http.PostAsync($"{Server}/save", new ByteArrayContent(json)), "save");
+    }
+
+    private static void Send(Func<Task> request, string what)
+    {
+        _outbox = _outbox.ContinueWith(async _ =>
+        {
+            try
+            {
+                await request();
+            }
+            catch (Exception ex)
+            {
+                GD.PrintErr($"{Tag} {what} failed: {ex.Message}");
+            }
+        }).Unwrap();
     }
 
     private static void OnInput(InputEvent e)
@@ -104,7 +132,7 @@ public static class Probe
         if (_evaluated is { } ev && ev.Signature == _signature)
         {
             _evaluated = null;
-            Rebuild(ev.Anchors.Select((a, i) => (a, $"p {ev.P[i]:0.00}")).ToList());
+            Rebuild(ev.Anchors.Select((a, i) => (a, $"p {ev.P[i]:0.00}" + (ev.Dv?[i] is { } dv ? $"  ΔV {dv:+0.00;-0.00}" : ""))).ToList());
         }
 
         if (_obsFormat == null)
@@ -149,7 +177,8 @@ public static class Probe
             ["labels"] = decision.Choices.Select(c => c.Label).ToList(),
         };
         GD.Print($"{Tag} {decision.Kind}: {string.Join(" / ", meta["labels"] as List<string>)}");
-        _ = Evaluate(signature, anchors, obs.Serialize(), meta);
+        var frame = obs.Serialize();
+        Send(() => Evaluate(signature, anchors, frame, meta), "evaluate");
     }
 
     private static async Task<int?> FetchFormat()
@@ -169,20 +198,18 @@ public static class Probe
 
     private static async Task Evaluate(string signature, List<CanvasItem> anchors, byte[] frame, Dictionary<string, object> meta)
     {
-        try
-        {
-            var content = new ByteArrayContent(frame);
-            content.Headers.Add("X-Meta", Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(meta)));
-            var res = await Http.PostAsync($"{Server}/evaluate", content);
-            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
-            var p = doc.RootElement.GetProperty("p").EnumerateArray().Select(x => x.GetSingle()).ToArray();
-            GD.Print($"{Tag} V(s) {doc.RootElement.GetProperty("v").GetSingle():+0.000;-0.000} p {string.Join(" ", p.Select(x => x.ToString("0.000")))}");
-            _evaluated = (signature, anchors, p);
-        }
-        catch (Exception ex)
-        {
-            GD.PrintErr($"{Tag} evaluate failed: {ex.Message}");
-        }
+        var content = new ByteArrayContent(frame);
+        content.Headers.Add("X-Meta", Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(meta)));
+        var res = await Http.PostAsync($"{Server}/evaluate", content);
+        using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
+        var p = doc.RootElement.GetProperty("p").EnumerateArray().Select(x => x.GetSingle()).ToArray();
+        var dvs = doc.RootElement.GetProperty("dv");
+        float?[]? dv = dvs.ValueKind == JsonValueKind.Array
+            ? dvs.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Number ? x.GetSingle() : (float?)null).ToArray()
+            : null;
+        GD.Print($"{Tag} V(s) {doc.RootElement.GetProperty("v").GetSingle():+0.000;-0.000} p {string.Join(" ", p.Select(x => x.ToString("0.000")))}"
+                 + (dv == null ? " (ミラー不一致)" : $" ΔV {string.Join(" ", dv.Select(x => x?.ToString("+0.000;-0.000") ?? "-"))}"));
+        _evaluated = (signature, anchors, p, dv);
     }
 
     // 候補の並びと文言はエンジンの RunSession.MapDecision / CardRewardDecision と同じにする（フレームをバイト単位で比べるため）
