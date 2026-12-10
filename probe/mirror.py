@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from collections import deque
 from pathlib import Path
 
@@ -55,8 +56,8 @@ def key(frame: bytes) -> bytes:
 
 
 class Mirror:
-    def __init__(self, env: envmod.Sts2Env, base: dict, max_nodes: int = 2000):
-        self.env, self.base, self.max_nodes = env, base, max_nodes
+    def __init__(self, env: envmod.Sts2Env, base: dict, max_nodes: int = 2000, seconds: float = 3.0):
+        self.env, self.base, self.max_nodes, self.seconds = env, base, max_nodes, seconds
         self.path: list[int] | None = None
         self.player_diff: list[str] = []
 
@@ -93,7 +94,8 @@ class Mirror:
             return None
         seen: set[bytes] = set()
         queue = deque([self.path])
-        while queue and len(seen) < self.max_nodes:
+        deadline = time.monotonic() + self.seconds
+        while queue and len(seen) < self.max_nodes and time.monotonic() < deadline:
             path = queue.popleft()
             raw = self.frame(path)
             if key(raw) in seen:
