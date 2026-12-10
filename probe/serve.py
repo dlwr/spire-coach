@@ -45,7 +45,7 @@ def main() -> None:
     from sts2rl.actor import MODE_RUN
     from sts2rl.features import Ragged, collate_ragged
 
-    from mirror import Mirror, open_engine
+    from mirror import Mirror, match_optional, open_engine
     from review import Review
 
     verify_sha256(a.ckpt, a.ad)
@@ -135,7 +135,8 @@ def main() -> None:
             print(f"[{o.decision.name}] act {o.act} floor {o.floor} V(s)={float(v[0]):+.3f} {'ミラー一致' if dv is not None else 'ミラー不一致'}  "
                   + "  ".join(f"{q:.3f}{'' if d is None else f' ΔV {d:+.3f}'} {lb}" for q, d, lb in zip(p, dv or [None] * len(p), o.labels)), flush=True)
             if pick is not None:
-                p, dv = [p[i] for i in pick], dv and [dv[i] for i in pick]
+                pick = match_optional(pick, want.get("optional", []), list(o.labels))
+                p, dv = [None if i is None else p[i] for i in pick], dv and [None if i is None else dv[i] for i in pick]
             self.reply({"p": p, "v": float(v[0]), "dv": dv})
 
         def log_message(self, *_: object) -> None:
