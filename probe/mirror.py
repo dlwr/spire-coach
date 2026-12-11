@@ -131,16 +131,27 @@ class Mirror:
         want = parse(target)
         return self._search(lambda path, raw: path if not diff(raw, target) or loose_equal(parse(raw), want) else None)
 
-    def locate_labels(self, kind: str, labels: list[str], player: str | None = None, combat: bool = False) -> list[int] | None:
+    def locate_labels(self, kind: str, labels: list[str], player: str | None = None, combat: bool = False,
+                      state: dict | None = None) -> list[int] | None:
         """種類が kind で、候補に labels がすべてある局面を探し、labels の各要素に当たる候補の添字を返す。
         MOD がフレームを作らない画面用。MOD の候補はエンジンの候補の一部でよい（ポーションや離脱などを省ける）。
         候補が同じ局面（カード報酬でどれを取っても次の報酬画面は同じ、など）は player（エンジンの {"op":"player"} と同じ形の
-        プレイヤーのスナップショット）で見分ける。戦闘中の画面（手札から捨てる札を選ぶなど）は combat にし、戦闘の手もたどる。"""
+        プレイヤーのスナップショット）で見分ける。戦闘中の画面（手札から捨てる札を選ぶなど）は combat にして戦闘の手もたどり、
+        state（エンジンの {"op":"state"} の形）で見分ける。"""
+        self.player_diff, self.mismatch = [], None
+
         def match(path: list[int], raw: bytes):
             o = parse(raw)
             if o.decision.name != kind or (pick := match_labels(labels, list(o.labels))) is None:
                 return None
-            if player is not None:
+            if state is not None:
+                theirs = json.loads(rpc(self.env, {"op": "state"}))
+                if d := combat_diff(state, theirs):
+                    if not self.player_diff or len(d) <= len(self.player_diff):
+                        self.player_diff = d
+                        self.mismatch = {"mine": state, "theirs": theirs, "path": path}
+                    return None
+            elif player is not None:
                 mine, theirs = json.loads(player), json.loads(json.loads(rpc(self.env, {"op": "player"}))["snapshot"])
                 if mine != theirs:
                     self.player_diff = sorted(k for k in mine.keys() | theirs.keys() if mine.get(k) != theirs.get(k))
@@ -150,17 +161,7 @@ class Mirror:
 
     def locate_combat(self, labels: list[str], state: dict) -> list[int] | None:
         """戦闘中の手番で、候補に labels がすべてあり、戦闘の状態が state と同じ局面を探す。直前に一致した局面から戦闘の手もたどる。"""
-        def match(path: list[int], raw: bytes):
-            o = parse(raw)
-            if o.decision.name != "COMBAT" or (pick := match_labels(labels, list(o.labels))) is None:
-                return None
-            theirs = json.loads(rpc(self.env, {"op": "state"}))
-            if d := combat_diff(state, theirs):
-                self.player_diff = d
-                self.mismatch = {"mine": state, "theirs": theirs, "path": path}
-                return None
-            return pick
-        return self._search(match, stop={"GAME_OVER"})
+        return self.locate_labels("COMBAT", labels, combat=True, state=state)
 
     def _search(self, match, stop: set[str] = STOP):
         if self.path is None:

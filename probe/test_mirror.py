@@ -150,6 +150,15 @@ class LocateCombatTest(unittest.TestCase):
         self.assertEqual(mirror.locate_combat(labels, want), list(range(len(labels))))
         self.assertEqual(mirror.path, [1])
 
+    def test_selection_inside_a_combat_is_told_apart_by_the_combat_state(self):
+        rpc(self.env, dict(BASE, op="reset", save=self.save))
+        raw = rpc(self.env, {"op": "step", "action": 1})
+        want = json.loads(rpc(self.env, {"op": "state"}))
+        mirror = Mirror(self.env, BASE)
+        mirror.load(self.save)
+        self.assertIsNotNone(mirror.locate_labels("COMBAT", list(parse(raw).labels)[:1], state=want, combat=True))
+        self.assertEqual(mirror.path, [1])
+
     def test_frames_after_a_match_replay_from_the_matched_position(self):
         mirror = Mirror(self.env, BASE)
         mirror.load(self.save)
