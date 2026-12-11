@@ -12,7 +12,7 @@ import sys
 
 import numpy as np
 import time
-from collections import deque
+from collections import Counter, deque
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -53,6 +53,13 @@ def match_labels(mine: list[str], theirs: list[str]) -> list[int] | None:
         used.add(i)
         out.append(i)
     return out
+
+
+def extra_picks(mine: list[str], theirs: list[str]) -> bool:
+    """エンジンには選べる札が mine より多く残っているか。札を何枚か選ぶ画面で、選ぶ前の局面に一致させないために使う。"""
+    def picks(labels):
+        return Counter(lb for lb in labels if lb.startswith("选 "))
+    return picks(theirs) != picks(mine)
 
 
 def match_optional(pick: list[int], optional: list[str], theirs: list[str]) -> list[int | None]:
@@ -143,6 +150,8 @@ class Mirror:
         def match(path: list[int], raw: bytes):
             o = parse(raw)
             if o.decision.name != kind or (pick := match_labels(labels, list(o.labels))) is None:
+                return None
+            if combat and kind == "CARD_SELECT" and extra_picks(labels, list(o.labels)):
                 return None
             if state is not None:
                 theirs = json.loads(rpc(self.env, {"op": "state"}))
