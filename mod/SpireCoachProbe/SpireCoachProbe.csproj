@@ -10,6 +10,7 @@
     <Sts2DataDir Condition="'$(Sts2DataDir)' == ''">$(Sts2Dir)\data_sts2_windows_x86_64</Sts2DataDir>
     <AlphaDefectEngine Condition="'$(AlphaDefectEngine)' == ''">$(USERPROFILE)\ghq\github.com\hmty-CHEN\AlphaDefect-Public\game-v0.114.0\engine</AlphaDefectEngine>
     <ModOutputDir>$(Sts2Dir)\mods\$(MSBuildProjectName)\</ModOutputDir>
+    <DefineConstants>$(DefineConstants);STS2_V115</DefineConstants>
     <CopyModOnBuild Condition="'$(CopyModOnBuild)' == ''">false</CopyModOnBuild>
     <!-- AlphaDefect の観測コードはエンジン本体の警告設定で書かれている -->
     <NoWarn>$(NoWarn);CS8600;CS8601;CS8602;CS8603;CS8604;CS8618;CS8619;CS8620;CS8625;CS0162;CS0168;CS0219;CS0414;CS0649</NoWarn>
