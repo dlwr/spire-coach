@@ -145,7 +145,7 @@ def main() -> None:
             if self.headers.get("Content-Type") == "application/json":
                 want = json.loads(body)
                 pick = guarded(lambda: mirror.locate_combat(want["labels"], want["state"]) if want["kind"] == "COMBAT"
-                               else mirror.locate_labels(want["kind"], want["labels"], want.get("player"), want.get("combat", False), want.get("state")))
+                               else mirror.locate_labels(want["kind"], want["labels"], want.get("player"), want.get("combat", False), want.get("state"), want.get("picked", -1)))
                 if pick is None:
                     print(f"[{want['kind']}] ミラー不一致  {' / '.join(want['labels'])}"
                           + (f"（文言は合うがプレイヤーの {', '.join(mirror.player_diff)} が違う）" if mirror.player_diff else ""), flush=True)
