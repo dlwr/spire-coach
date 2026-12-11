@@ -251,7 +251,10 @@ public static class Probe
                     ["labels"] = (meta["labels"] as List<string>)!.Take(required).ToList(),
                     ["optional"] = (meta["labels"] as List<string>)!.Skip(required).ToList(),
                     ["combat"] = CombatManager.Instance.IsInProgress,
-                    [byLabel == "COMBAT" ? "state" : "player"] = byLabel == "COMBAT" ? JsonDocument.Parse(_combatState).RootElement : PlayerSnapshot(s.Players[0]),
+                    // 戦闘中はプレイヤーのセーブ形式の一部（ポーションなど）が実機とエンジンで食い違うので、戦闘の状態で見分けてもらう
+                    [CombatManager.Instance.IsInProgress ? "state" : "player"] = CombatManager.Instance.IsInProgress
+                        ? JsonDocument.Parse(byLabel == "COMBAT" ? _combatState : StateProbe.Json(new RunSession(), null)).RootElement
+                        : PlayerSnapshot(s.Players[0]),
                 }))
             : new ByteArrayContent(Observation.Build(new RunSession(), decision, labels: true).Serialize());
         if (byLabel != null)
