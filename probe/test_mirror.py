@@ -150,6 +150,16 @@ class LocateCombatTest(unittest.TestCase):
         self.assertEqual(mirror.locate_combat(labels, want), list(range(len(labels))))
         self.assertEqual(mirror.path, [1])
 
+    def test_frames_after_a_match_replay_from_the_matched_position(self):
+        mirror = Mirror(self.env, BASE)
+        mirror.load(self.save)
+        rpc(self.env, dict(BASE, op="reset", save=self.save))
+        raw = rpc(self.env, {"op": "step", "action": 0})
+        mirror.locate_combat(list(parse(raw).labels), json.loads(rpc(self.env, {"op": "state"})))
+        self.assertEqual(mirror.anchor, [0])
+        self.assertEqual(mirror.frame([0, 1]), rpc(self.env, {"op": "restore", "slot": 0, "replay": [0, 1]}))
+        self.assertEqual(mirror.frame([1]), rpc(self.env, {"op": "restore", "slot": 0, "replay": [1]}))
+
 
 if __name__ == "__main__":
     unittest.main()

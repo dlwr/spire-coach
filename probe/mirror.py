@@ -111,14 +111,19 @@ class Mirror:
     def __init__(self, env: envmod.Sts2Env, base: dict, max_nodes: int = 2000, seconds: float = 3.0):
         self.env, self.base, self.max_nodes, self.seconds = env, base, max_nodes, seconds
         self.path: list[int] | None = None
+        self.anchor: list[int] | None = None
         self.player_diff: list[str] = []
         self.mismatch: dict | None = None
 
     def load(self, save: dict) -> None:
         rpc(self.env, dict(self.base, op="reset", save=save, snapshot=0))
-        self.path = []
+        self.path, self.anchor = [], None
 
     def frame(self, path: list[int], **extra) -> bytes:
+        # 戦闘は手数が長くなるので、最後に一致した局面をスナップショット（槽 1）に取っておき、そこから先だけ再生する
+        a = self.anchor
+        if a is not None and path[:len(a)] == a:
+            return rpc(self.env, {"op": "restore", "slot": 1, "replay": path[len(a):], **extra})
         return rpc(self.env, {"op": "restore", "slot": 0, "replay": path, **extra})
 
     def locate(self, target: bytes) -> list[int] | None:
@@ -171,6 +176,9 @@ class Mirror:
             seen.add(key(raw))
             if (found := match(path, raw)) is not None:
                 self.path = path
+                if path != self.anchor:
+                    self.frame(path, snapshot=1)
+                    self.anchor = path
                 return found
             o = parse(raw)
             if o.decision.name not in stop or not path:
