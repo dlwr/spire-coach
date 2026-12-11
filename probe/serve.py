@@ -32,6 +32,7 @@ def main() -> None:
     ap.add_argument("--ad", type=Path, default=AD_DEFAULT)
     ap.add_argument("--ckpt", action="append", required=True)
     ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--engine", type=Path, help="ミラーに使う Sts2Headless.dll（実機と同じ版のゲームでビルドしたもの）。省略すると --ad の engine")
     ap.add_argument("--frames", type=Path, default=Path("out/frames"))
     ap.add_argument("--review", type=Path, default=Path("out/review.jsonl"))
     ap.add_argument("--salts", type=int, default=8, help="ΔV を平均する、見えない未来を入れ替えた世界の数")
@@ -74,7 +75,7 @@ def main() -> None:
         mirror.base["obs_format"] = model()[1]
 
     a.frames.mkdir(parents=True, exist_ok=True)
-    mirror = Mirror(open_engine(), {"mode": "run", "labels": True, "route_summary": True, "obs_format": model()[1],
+    mirror = Mirror(open_engine(a.engine), {"mode": "run", "labels": True, "route_summary": True, "obs_format": model()[1],
                                     # 実機では金貨と遺物も自分で取るので、エンジンにも自動で取らせない（取らせると報酬画面とプレイヤーが実機と合わない）
                                     "auto_gold": False, "auto_relics": False})
     salts = list(range(1, a.salts + 1))

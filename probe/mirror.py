@@ -29,9 +29,9 @@ RELIC_TOKEN = 5
 STOP = {"COMBAT", "GAME_OVER"}
 
 
-def open_engine() -> envmod.Sts2Env:
+def open_engine(dll: Path | None = None) -> envmod.Sts2Env:
     envmod.DOTNET = dotnet_root() / "dotnet"
-    return envmod.Sts2Env(labels=True)
+    return envmod.Sts2Env(**({"dll": dll} if dll else {}), labels=True)
 
 
 def rpc(env: envmod.Sts2Env, req: dict) -> bytes:
