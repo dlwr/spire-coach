@@ -453,7 +453,23 @@ public static class Probe
     private static List<(string, CanvasItem)> EventChoices(Node root) =>
         FindAll<NEventOptionButton>(root)
             .Where(b => b.IsVisibleInTree() && b.Option is { IsLocked: false } o && o.TextKey != "TRIAL.pages.REJECT.options.DOUBLE_DOWN")
-            .Select(b => (b.Option.TextKey, (CanvasItem)b)).ToList();
+            .Select(b => (EventLabel(b.Option), (CanvasItem)b)).ToList();
+
+    private static readonly Dictionary<string, Dictionary<string, string>?> EnglishTables = new();
+
+    // 人形部屋の人形など、遺物名をそのまま TextKey にする選択肢は表示言語で変わるので、エンジン（英語）と同じ英語名にする
+    private static string EventLabel(MegaCrit.Sts2.Core.Events.EventOption o)
+    {
+        var t = o.Title;
+        if (t == null || string.IsNullOrEmpty(t.LocEntryKey) || o.TextKey != t.GetRawText())
+            return o.TextKey;
+        if (!EnglishTables.TryGetValue(t.LocTable, out var table))
+        {
+            var text = Godot.FileAccess.GetFileAsString($"res://localization/eng/{t.LocTable}.json");
+            EnglishTables[t.LocTable] = table = string.IsNullOrEmpty(text) ? null : JsonSerializer.Deserialize<Dictionary<string, string>>(text);
+        }
+        return table?.GetValueOrDefault(t.LocEntryKey) ?? o.TextKey;
+    }
 
     private static List<(string, CanvasItem)> RestChoices(Node root)
     {
