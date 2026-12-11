@@ -67,6 +67,20 @@ def match_optional(pick: list[int], optional: list[str], theirs: list[str]) -> l
     return out
 
 
+HIDDEN = {"decision", "over", "won", "rng_counters", "choices"}
+
+
+def combat_diff(mine: dict, theirs: dict) -> list[str]:
+    """戦闘の状態（エンジンの {"op":"state"} の形）で食い違う項目。プレイヤーに見えない乱数の進みと抽牌堆の順は比べない。"""
+    def norm(d: dict) -> dict:
+        d = {k: v for k, v in d.items() if k not in HIDDEN}
+        if "draw" in d:
+            d["draw"] = sorted(d["draw"], key=lambda c: json.dumps(c, sort_keys=True))
+        return d
+    a, b = norm(mine), norm(theirs)
+    return sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
+
+
 def loose_equal(a, b) -> bool:
     """二つの観測が、ヘッダーの手数・勝利数と遺物のカウンター（DisplayAmount）を除いて同じか。
     レターオープナーなどのカウンターは戦闘が終わっても前の値が残るが、セーブには残らないので読み直すと 0 になる。"""
@@ -128,7 +142,19 @@ class Mirror:
             return pick
         return self._search(match)
 
-    def _search(self, match):
+    def locate_combat(self, labels: list[str], state: dict) -> list[int] | None:
+        """戦闘中の手番で、候補に labels がすべてあり、戦闘の状態が state と同じ局面を探す。直前に一致した局面から戦闘の手もたどる。"""
+        def match(path: list[int], raw: bytes):
+            o = parse(raw)
+            if o.decision.name != "COMBAT" or (pick := match_labels(labels, list(o.labels))) is None:
+                return None
+            if d := combat_diff(state, json.loads(rpc(self.env, {"op": "state"}))):
+                self.player_diff = d
+                return None
+            return pick
+        return self._search(match, stop={"GAME_OVER"})
+
+    def _search(self, match, stop: set[str] = STOP):
         if self.path is None:
             return None
         seen: set[bytes] = set()
@@ -144,7 +170,7 @@ class Mirror:
                 self.path = path
                 return found
             o = parse(raw)
-            if o.decision.name not in STOP or not path:
+            if o.decision.name not in stop or not path:
                 queue.extend(path + [i] for i in range(o.num_actions))
         return None
 

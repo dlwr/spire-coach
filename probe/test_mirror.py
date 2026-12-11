@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mirror import Mirror, loose_equal, match_labels, match_optional, open_engine, parse, rpc  # noqa: E402
+from mirror import Mirror, combat_diff, loose_equal, match_labels, match_optional, open_engine, parse, rpc  # noqa: E402
 
 BASE = {"mode": "run", "character": "IRONCLAD", "ascension": 0, "labels": True, "route_summary": True, "obs_format": 28}
 
@@ -110,6 +110,45 @@ class MirrorTest(unittest.TestCase):
         self.mirror.locate(self.card_reward)
         base, children = self.mirror.branches([1, 2, 3])
         self.assertEqual((len(base), [len(c) for c in children]), (3, [3] * len(children)))
+
+
+class CombatDiffTest(unittest.TestCase):
+    STATE = {"decision": "COMBAT", "rng_counters": {"Shuffle": 1}, "round": 1,
+             "player": {"hp": 70, "energy": 3}, "hand": [{"id": "BASH", "up": 0}], "draw": [{"id": "A"}, {"id": "B"}],
+             "discard": [], "exhaust": [], "enemies": [{"id": "JAW_WORM", "hp": 40}], "choices": [["end_turn"]]}
+
+    def test_ignores_what_the_player_cannot_see(self):
+        mine = dict(self.STATE, decision=None, rng_counters={"Shuffle": 9}, draw=[{"id": "B"}, {"id": "A"}])
+        del mine["choices"]
+        self.assertEqual(combat_diff(mine, self.STATE), [])
+
+    def test_names_the_parts_that_differ(self):
+        self.assertEqual(combat_diff(dict(self.STATE, hand=[]), self.STATE), ["hand"])
+
+
+def first_combat(env, seed: str) -> dict:
+    """アクション 0 で進め、最初の戦闘の 1 手目になったときの、部屋に入るときのセーブを返す。"""
+    raw = rpc(env, dict(BASE, op="reset", seed=seed))
+    while parse(raw).decision.name != "COMBAT":
+        raw = rpc(env, {"op": "step", "action": 0})
+    return json.loads(rpc(env, {"op": "save", "last": True}))
+
+
+class LocateCombatTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.env = open_engine()
+        cls.save = first_combat(cls.env, "LOCATE1")
+
+    def test_finds_the_turn_after_the_cards_the_player_played(self):
+        rpc(self.env, dict(BASE, op="reset", save=self.save))
+        raw = rpc(self.env, {"op": "step", "action": 1})
+        want = json.loads(rpc(self.env, {"op": "state"}))
+        labels = list(parse(raw).labels)
+        mirror = Mirror(self.env, BASE)
+        mirror.load(self.save)
+        self.assertEqual(mirror.locate_combat(labels, want), list(range(len(labels))))
+        self.assertEqual(mirror.path, [1])
 
 
 if __name__ == "__main__":
