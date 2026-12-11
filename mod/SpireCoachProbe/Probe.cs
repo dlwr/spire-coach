@@ -259,6 +259,9 @@ public static class Probe
         _awaiting = signature;
         Send(async () =>
         {
+            // 順番待ちのあいだに画面が変わっていたら、古い画面は評価しない
+            if (_signature != signature)
+                return;
             _running = signature;
             _runningWhat = "評価中";
             _runningSinceMs = Time.GetTicksMsec();
