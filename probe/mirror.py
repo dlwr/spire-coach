@@ -125,11 +125,11 @@ class Mirror:
         want = parse(target)
         return self._search(lambda path, raw: path if not diff(raw, target) or loose_equal(parse(raw), want) else None)
 
-    def locate_labels(self, kind: str, labels: list[str], player: str | None = None) -> list[int] | None:
+    def locate_labels(self, kind: str, labels: list[str], player: str | None = None, combat: bool = False) -> list[int] | None:
         """種類が kind で、候補に labels がすべてある局面を探し、labels の各要素に当たる候補の添字を返す。
         MOD がフレームを作らない画面用。MOD の候補はエンジンの候補の一部でよい（ポーションや離脱などを省ける）。
         候補が同じ局面（カード報酬でどれを取っても次の報酬画面は同じ、など）は player（エンジンの {"op":"player"} と同じ形の
-        プレイヤーのスナップショット）で見分ける。"""
+        プレイヤーのスナップショット）で見分ける。戦闘中の画面（手札から捨てる札を選ぶなど）は combat にし、戦闘の手もたどる。"""
         def match(path: list[int], raw: bytes):
             o = parse(raw)
             if o.decision.name != kind or (pick := match_labels(labels, list(o.labels))) is None:
@@ -140,7 +140,7 @@ class Mirror:
                     self.player_diff = sorted(k for k in mine.keys() | theirs.keys() if mine.get(k) != theirs.get(k))
                     return None
             return pick
-        return self._search(match)
+        return self._search(match, stop={"GAME_OVER"} if combat else STOP)
 
     def locate_combat(self, labels: list[str], state: dict) -> list[int] | None:
         """戦闘中の手番で、候補に labels がすべてあり、戦闘の状態が state と同じ局面を探す。直前に一致した局面から戦闘の手もたどる。"""
