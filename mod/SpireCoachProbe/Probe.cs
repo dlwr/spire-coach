@@ -259,6 +259,7 @@ public static class Probe
                     ["labels"] = (meta["labels"] as List<string>)!.Take(required).ToList(),
                     ["optional"] = (meta["labels"] as List<string>)!.Skip(required).ToList(),
                     ["combat"] = CombatManager.Instance.IsInProgress,
+                    ["picked"] = decision.Selected,
                     // 戦闘中はプレイヤーのセーブ形式の一部（ポーションなど）が実機とエンジンで食い違うので、戦闘の状態で見分けてもらう
                     [CombatManager.Instance.IsInProgress ? "state" : "player"] = CombatManager.Instance.IsInProgress
                         ? JsonDocument.Parse(byLabel == "COMBAT" ? _combatState : StateProbe.Json(new RunSession(), null)).RootElement
@@ -409,9 +410,9 @@ public static class Probe
         {
             if (RunSession.State.CurrentRoom is MerchantRoom)
                 _removalOpenedIn = RunSession.State.CurrentRoom;
-            return ByLabel("CARD_SELECT", CardSelectChoices(grid),
+            return ByLabel("CARD_SELECT", CardSelectChoices(grid, out int picked),
                 FindAll<NConfirmButton>(grid).Where(b => b.IsVisibleInTree()).Take(1).Select(b => ("确认", (CanvasItem)b))
-                    .Concat(FindAll<NBackButton>(grid).Where(b => b.IsVisibleInTree()).Take(1).Select(b => ("取消", (CanvasItem)b))));
+                    .Concat(FindAll<NBackButton>(grid).Where(b => b.IsVisibleInTree()).Take(1).Select(b => ("取消", (CanvasItem)b))), picked);
         }
         if (CombatManager.Instance.IsInProgress)
             return overlay == null ? CombatDecision() : (null, [], null, 0);
@@ -501,13 +502,13 @@ public static class Probe
 
     // ポーションの「用」「丢弃」は画面によってエンジンが候補に入れたり入れなかったりするので、合わなくてもよい候補として送る
     private static (Decision?, List<CanvasItem>, string?, int) ByLabel(string kind, List<(string Label, CanvasItem Anchor)> choices,
-        IEnumerable<(string, CanvasItem)>? optional = null)
+        IEnumerable<(string, CanvasItem)>? optional = null, int picked = -1)
     {
         // 報酬画面はポーション枠が満杯だと取れる報酬が無くても、ポーションを捨てるか進むかの判断になる
         var all = choices.Concat(optional ?? []).Concat(PotionChoices(use: true, discard: true)).ToList();
         if (choices.Count == 0 && (kind != "REWARDS" || all.Count == 0))
             return (null, [], null, 0);
-        var d = new Decision(DecisionKind.Stuck);
+        var d = new Decision(DecisionKind.Stuck) { Selected = picked };
         foreach (var (label, _) in all)
             d.Add(ActionKind.None, label, () => { });
         return (d, all.Select(c => c.Item2).ToList(), kind, choices.Count);
@@ -548,7 +549,8 @@ public static class Probe
             }), (CanvasItem)b)).ToList();
     }
 
-    private static List<(string, CanvasItem)> CardSelectChoices(NCardGridSelectionScreen grid)
+    // 一覧の札は見えているぶんしか作られないので、候補はエンジンより少ないことがある。選んだ枚数を添えて局面を見分けてもらう
+    private static List<(string, CanvasItem)> CardSelectChoices(NCardGridSelectionScreen grid, out int picked)
     {
         var t = Traverse.Create(grid);
         // 戦闘の山から選ぶ画面（ヘッドバットなど）は _cards を空のままにして、山から直接並べる
@@ -556,6 +558,7 @@ public static class Probe
             ? t.Field<CardPile>("_pile").Value.Cards.Where(t.Field<Func<CardModel, bool>?>("_filter").Value ?? (_ => true)).ToList()
             : t.Field<IReadOnlyList<CardModel>>("_cards").Value ?? [];
         var selected = t.Field<HashSet<CardModel>>("_selectedCards").Value ?? [];
+        picked = selected.Count;
         var holders = FindAll<NCardHolder>(grid).Where(h => h.CardModel != null).ToList();
         return cards.Where(c => !selected.Contains(c))
             .Select(c => (c, holders.FirstOrDefault(h => h.CardModel == c)))
