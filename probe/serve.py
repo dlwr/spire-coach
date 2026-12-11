@@ -143,7 +143,8 @@ def main() -> None:
                 switch(meta["character"])
             if self.headers.get("Content-Type") == "application/json":
                 want = json.loads(body)
-                pick = guarded(lambda: mirror.locate_labels(want["kind"], want["labels"], want.get("player")))
+                pick = guarded(lambda: mirror.locate_combat(want["labels"], want["state"]) if want["kind"] == "COMBAT"
+                               else mirror.locate_labels(want["kind"], want["labels"], want.get("player")))
                 if pick is None:
                     print(f"[{want['kind']}] ミラー不一致  {' / '.join(want['labels'])}"
                           + (f"（文言は合うがプレイヤーの {', '.join(mirror.player_diff)} が違う）" if mirror.player_diff else ""), flush=True)
@@ -153,9 +154,10 @@ def main() -> None:
             else:
                 frame, pick = body, None
             located = pick is not None or guarded(lambda: mirror.locate(frame)) is not None
-            if located:
-                review.located(mirror.path)
             o = parse(frame)
+            combat = o.decision.name == "COMBAT"
+            if located and not combat:
+                review.located(mirror.path)
             b = collate_ragged(Ragged.from_obs([o], np.array([MODE_RUN])), attend=model()[2]).to("cpu")
             with torch.no_grad():
                 logits, v = model()[0](b)
@@ -163,7 +165,7 @@ def main() -> None:
             record = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "kind": o.decision.name, "act": o.act, "floor": o.floor,
                       "v": float(v[0]), "labels": list(o.labels), "p": p, "dv": None}
             pending.clear()
-            if located:
+            if located and not combat:
                 review.decided(record, mirror.path)
             st = stem(o.decision.name)
             st.with_suffix(".bin").write_bytes(frame)
@@ -173,7 +175,7 @@ def main() -> None:
             if pick is not None:
                 pick = match_optional(pick, want.get("optional", []), list(o.labels))
             eid = None
-            if located:
+            if located and not combat:  # 戦闘は 1 手ごとに局面が変わるので ΔV は出さない
                 eid = st.name
                 pending.update(id=eid, record=record, path=mirror.path, pick=pick)
             self.reply({"p": p if pick is None else [None if i is None else p[i] for i in pick], "v": float(v[0]), "dv": None, "id": eid})
