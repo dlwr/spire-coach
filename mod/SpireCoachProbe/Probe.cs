@@ -387,8 +387,10 @@ public static class Probe
             return WithFrame(CardRewardDecision(cardScreen));
         if (mapOpen)
             return WithFrame(MapDecision(map!));
-        if (CombatManager.Instance.IsInProgress)
-            return overlay == null ? CombatDecision() : (null, [], null, 0);
+        // スキルポーションなどの 3 枚から 1 枚。エンジンでは CardSelect で、飛ばせるときは「确认」（0 枚で確定）が飛ばすにあたる
+        if (overlay is NChooseACardSelectionScreen choose)
+            return ByLabel("CARD_SELECT", ChooseACardChoices(choose),
+                FindAll<NChoiceSelectionSkipButton>(choose).Where(b => b.IsVisibleInTree()).Take(1).Select(b => ("确认", (CanvasItem)b)));
         if (overlay is NCardGridSelectionScreen grid)
         {
             if (RunSession.State.CurrentRoom is MerchantRoom)
@@ -397,6 +399,8 @@ public static class Probe
                 FindAll<NConfirmButton>(grid).Where(b => b.IsVisibleInTree()).Take(1).Select(b => ("确认", (CanvasItem)b))
                     .Concat(FindAll<NBackButton>(grid).Where(b => b.IsVisibleInTree()).Take(1).Select(b => ("取消", (CanvasItem)b))));
         }
+        if (CombatManager.Instance.IsInProgress)
+            return overlay == null ? CombatDecision() : (null, [], null, 0);
         if (overlay is NRewardsScreen rewards)
             return ByLabel("REWARDS", RewardChoices(rewards), FindAll<NProceedButton>(rewards).Where(b => b.IsVisibleInTree()).Take(1).Select(b => ("离开", (CanvasItem)b)));
         if (overlay != null)
@@ -527,6 +531,15 @@ public static class Probe
         var holders = FindAll<NCardHolder>(grid).Where(h => h.CardModel != null).ToList();
         return cards.Where(c => !selected.Contains(c))
             .Select(c => (c, holders.FirstOrDefault(h => h.CardModel == c)))
+            .Where(x => x.Item2 != null)
+            .Select(x => ("选 " + x.c.Id.Entry, (CanvasItem)x.Item2!)).ToList();
+    }
+
+    private static List<(string, CanvasItem)> ChooseACardChoices(NChooseACardSelectionScreen screen)
+    {
+        var cards = Traverse.Create(screen).Field<IReadOnlyList<CardModel>>("_cards").Value ?? [];
+        var holders = FindAll<NCardHolder>(screen).Where(h => h.CardModel != null).ToList();
+        return cards.Select(c => (c, holders.FirstOrDefault(h => h.CardModel == c)))
             .Where(x => x.Item2 != null)
             .Select(x => ("选 " + x.c.Id.Entry, (CanvasItem)x.Item2!)).ToList();
     }
