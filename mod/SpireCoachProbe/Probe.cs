@@ -185,8 +185,11 @@ public static class Probe
             _evaluated = null;
             _awaiting = null;
             Evaluated[ev.Signature] = (ev.P, ev.Dv);
+            // 同じ種類の敵が 2 体いると対象の文言が同じになるので、対象は表示名（#n 付き）で見分ける
+            bool combat = ev.Signature.StartsWith("Combat");
             var merged = ev.P.Select((v, i) => v == null || !SameCard.TryGetValue(ev.Anchors[i], out var k) ? v
-                : ev.P.Select((w, j) => (w, j)).Where(y => y.w != null && ev.Labels[y.j] == ev.Labels[i] && SameCard.GetValueOrDefault(ev.Anchors[y.j]) == k).Sum(y => y.w)).ToArray();
+                : ev.P.Select((w, j) => (w, j)).Where(y => y.w != null && ev.Labels[y.j] == ev.Labels[i] && SameCard.GetValueOrDefault(ev.Anchors[y.j]) == k
+                    && (!combat || CombatTargets.ElementAtOrDefault(y.j) == CombatTargets.ElementAtOrDefault(i))).Sum(y => y.w)).ToArray();
             ev = ev with { P = merged };
             Rebuild(ev.Anchors.Select((a, i) => (a, i)).Where(x => ev.P[x.i] != null)
                 .GroupBy(x => ev.Signature.StartsWith("Combat") && CombatTargets.ElementAtOrDefault(x.i) != null ? (object)x.a : x.i).Select(g => g.Count() == 1 ? g.First() : (a: g.First().a, i: -1))
