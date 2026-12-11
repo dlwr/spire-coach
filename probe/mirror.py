@@ -151,7 +151,7 @@ class Mirror:
             o = parse(raw)
             if o.decision.name != kind or (pick := match_labels(labels, list(o.labels))) is None:
                 return None
-            if combat and kind == "CARD_SELECT" and extra_picks(labels, list(o.labels)):
+            if kind == "CARD_SELECT" and extra_picks(labels, list(o.labels)):
                 return None
             if state is not None:
                 theirs = json.loads(rpc(self.env, {"op": "state"}))
