@@ -59,6 +59,8 @@ public static class Probe
     // 一度評価した画面に戻ったときはサーバーに聞き直さない（セーブが書かれたら捨てる）
     private static readonly Dictionary<string, (float?[] P, float?[]? Dv)> Evaluated = [];
     private static readonly List<string?> CombatTargets = [];
+    // 同じ札（強化・エンチャント・コストまで同じ）が手札に何枚あっても手は同じなので、モデルが札ごとに分けた確率を足して見せる
+    private static readonly Dictionary<CanvasItem, string> SameCard = [];
     private static byte[] _combatState = [];
     // サーバーのミラーはセーブと評価を受け取った順に進むので、送信は 1 本の列に並べる
     private static Task _outbox = Task.CompletedTask;
@@ -183,6 +185,9 @@ public static class Probe
             _evaluated = null;
             _awaiting = null;
             Evaluated[ev.Signature] = (ev.P, ev.Dv);
+            var merged = ev.P.Select((v, i) => v == null || !SameCard.TryGetValue(ev.Anchors[i], out var k) ? v
+                : ev.P.Select((w, j) => (w, j)).Where(y => y.w != null && ev.Labels[y.j] == ev.Labels[i] && SameCard.GetValueOrDefault(ev.Anchors[y.j]) == k).Sum(y => y.w)).ToArray();
+            ev = ev with { P = merged };
             Rebuild(ev.Anchors.Select((a, i) => (a, i)).Where(x => ev.P[x.i] != null)
                 .GroupBy(x => ev.Signature.StartsWith("Combat") && CombatTargets.ElementAtOrDefault(x.i) != null ? (object)x.a : x.i).Select(g => g.Count() == 1 ? g.First() : (a: g.First().a, i: -1))
                 .Select(x => x.i < 0 ? (x.a, TargetedBadge(ev.Anchors, ev.Labels, ev.P, x.a)) : (x.a, x.a is NPotionHolder
@@ -431,6 +436,9 @@ public static class Probe
         var pcs = me.PlayerCombatState;
         var root = ((SceneTree)Engine.GetMainLoop()).Root;
         var holders = FindAll<NHandCardHolder>(root);
+        SameCard.Clear();
+        foreach (var h in holders.Where(h => h.CardModel != null))
+            SameCard[h] = CardKey(h.CardModel!);
         // 手札から札を選ぶ（サバイバーで捨てるなど）。エンジンでは戦闘中の CardSelect で、候補は選べる手札を手札の順に並べたもの
         if (pcs != null && NPlayerHand.Instance is { IsInCardSelection: true } hand)
             return ByLabel("CARD_SELECT", pcs.Hand.Cards
@@ -474,6 +482,13 @@ public static class Probe
             CombatTargets.Add(name);
         }
         return (d, choices.Concat(potions).Select(c => c.Item2).ToList(), "COMBAT", choices.Count);
+    }
+
+    private static string CardKey(CardModel c)
+    {
+        string cost;
+        try { cost = c.EnergyCost.CostsX ? "X" : c.EnergyCost.GetWithModifiers(CostModifiers.All).ToString(); } catch { cost = "?"; }
+        return $"{c.Id.Entry}|{c.CurrentUpgradeLevel}|{c.Enchantment?.Id.Entry}|{cost}|{c.BaseReplayCount}";
     }
 
     private static string Target(string label, MegaCrit.Sts2.Core.Entities.Creatures.Creature? t) =>
