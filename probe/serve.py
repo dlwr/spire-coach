@@ -149,13 +149,16 @@ def main() -> None:
                     print(f"[{want['kind']}] ミラー不一致  {' / '.join(want['labels'])}"
                           + (f"（文言は合うがプレイヤーの {', '.join(mirror.player_diff)} が違う）" if mirror.player_diff else ""), flush=True)
                     mirror.player_diff = []
+                    if mirror.mismatch:
+                        stem("MISMATCH").with_suffix(".json").write_text(json.dumps(mirror.mismatch, ensure_ascii=False), encoding="utf-8")
+                        mirror.mismatch = None
                     return self.reply({"p": None, "v": None, "dv": None})
                 frame = mirror.frame(mirror.path)
             else:
                 frame, pick = body, None
             located = pick is not None or guarded(lambda: mirror.locate(frame)) is not None
             o = parse(frame)
-            combat = o.decision.name == "COMBAT"
+            combat = o.decision.name == "COMBAT" or pick is not None and want.get("combat", False)
             if located and not combat:
                 review.located(mirror.path)
             b = collate_ragged(Ragged.from_obs([o], np.array([MODE_RUN])), attend=model()[2]).to("cpu")

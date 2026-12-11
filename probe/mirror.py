@@ -112,6 +112,7 @@ class Mirror:
         self.env, self.base, self.max_nodes, self.seconds = env, base, max_nodes, seconds
         self.path: list[int] | None = None
         self.player_diff: list[str] = []
+        self.mismatch: dict | None = None
 
     def load(self, save: dict) -> None:
         rpc(self.env, dict(self.base, op="reset", save=save, snapshot=0))
@@ -148,8 +149,10 @@ class Mirror:
             o = parse(raw)
             if o.decision.name != "COMBAT" or (pick := match_labels(labels, list(o.labels))) is None:
                 return None
-            if d := combat_diff(state, json.loads(rpc(self.env, {"op": "state"}))):
+            theirs = json.loads(rpc(self.env, {"op": "state"}))
+            if d := combat_diff(state, theirs):
                 self.player_diff = d
+                self.mismatch = {"mine": state, "theirs": theirs, "path": path}
                 return None
             return pick
         return self._search(match, stop={"GAME_OVER"})
