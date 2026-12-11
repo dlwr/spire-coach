@@ -550,8 +550,12 @@ public static class Probe
 
     private static List<(string, CanvasItem)> CardSelectChoices(NCardGridSelectionScreen grid)
     {
-        var cards = Traverse.Create(grid).Field<IReadOnlyList<CardModel>>("_cards").Value ?? [];
-        var selected = Traverse.Create(grid).Field<HashSet<CardModel>>("_selectedCards").Value ?? [];
+        var t = Traverse.Create(grid);
+        // 戦闘の山から選ぶ画面（ヘッドバットなど）は _cards を空のままにして、山から直接並べる
+        var cards = grid is NCombatPileCardSelectScreen
+            ? t.Field<CardPile>("_pile").Value.Cards.Where(t.Field<Func<CardModel, bool>?>("_filter").Value ?? (_ => true)).ToList()
+            : t.Field<IReadOnlyList<CardModel>>("_cards").Value ?? [];
+        var selected = t.Field<HashSet<CardModel>>("_selectedCards").Value ?? [];
         var holders = FindAll<NCardHolder>(grid).Where(h => h.CardModel != null).ToList();
         return cards.Where(c => !selected.Contains(c))
             .Select(c => (c, holders.FirstOrDefault(h => h.CardModel == c)))
