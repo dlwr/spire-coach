@@ -380,6 +380,8 @@ public static class Probe
         var root = ((SceneTree)Engine.GetMainLoop()).Root;
         return RunSession.State.CurrentRoom switch
         {
+            // エンジンは終わったイベントの「進む」画面を経ずに地図へ進むので、その画面は比べようがない
+            EventRoom when RunManager.Instance.EventSynchronizer.GetLocalEvent() is { IsFinished: true } => (null, [], null, 0),
             EventRoom => ByLabel("EVENT", EventChoices(root)),
             RestSiteRoom => ByLabel("REST_SITE", RestChoices(root)),
             MerchantRoom => ByLabel("SHOP", ShopChoices(root)),
