@@ -250,6 +250,7 @@ public static class Probe
                     ["kind"] = byLabel,
                     ["labels"] = (meta["labels"] as List<string>)!.Take(required).ToList(),
                     ["optional"] = (meta["labels"] as List<string>)!.Skip(required).ToList(),
+                    ["combat"] = CombatManager.Instance.IsInProgress,
                     [byLabel == "COMBAT" ? "state" : "player"] = byLabel == "COMBAT" ? JsonDocument.Parse(_combatState).RootElement : PlayerSnapshot(s.Players[0]),
                 }))
             : new ByteArrayContent(Observation.Build(new RunSession(), decision, labels: true).Serialize());
@@ -418,10 +419,16 @@ public static class Probe
     {
         var me = RunSession.State.Players[0];
         var pcs = me.PlayerCombatState;
-        if (pcs == null || pcs.Phase != MegaCrit.Sts2.Core.Combat.PlayerTurnPhase.Play || RunManager.Instance.ActionExecutor.IsRunning || me.Creature.CombatState is not { } cs)
-            return (null, [], null, 0);
         var root = ((SceneTree)Engine.GetMainLoop()).Root;
         var holders = FindAll<NHandCardHolder>(root);
+        // 手札から札を選ぶ（サバイバーで捨てるなど）。エンジンでは戦闘中の CardSelect で、候補は選べる手札を手札の順に並べたもの
+        if (pcs != null && NPlayerHand.Instance is { IsInCardSelection: true } hand)
+            return ByLabel("CARD_SELECT", pcs.Hand.Cards
+                    .Select(c => holders.FirstOrDefault(h => h.CardModel == c && h.IsVisibleInTree()))
+                    .Where(h => h != null).Select(h => ("选 " + h!.CardModel!.Id.Entry, (CanvasItem)h)).ToList(),
+                FindAll<NConfirmButton>(hand).Where(b => b.IsVisibleInTree()).Take(1).Select(b => ("确认", (CanvasItem)b)));
+        if (pcs == null || pcs.Phase != MegaCrit.Sts2.Core.Combat.PlayerTurnPhase.Play || RunManager.Instance.ActionExecutor.IsRunning || me.Creature.CombatState is not { } cs)
+            return (null, [], null, 0);
         var targets = new List<MegaCrit.Sts2.Core.Entities.Creatures.Creature?> { null };
         targets.AddRange(cs.Creatures.Where(c => c.IsAlive));
         var choices = new List<(string, CanvasItem, string?)>();
