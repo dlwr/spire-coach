@@ -123,7 +123,7 @@ public static class Probe
             }
             catch (Exception ex)
             {
-                GD.PrintErr($"{Tag} {what} failed: {ex.Message}");
+                GD.PrintErr($"{Tag} {what} failed: {ex.Message} ({ex.GetBaseException().Message})");
             }
         }).Unwrap();
     }
@@ -333,7 +333,17 @@ public static class Probe
     private static async Task<(float?[] P, string? Id)?> Evaluate(string signature, List<CanvasItem> anchors, ByteArrayContent content, Dictionary<string, object> meta)
     {
         content.Headers.Add("X-Meta", Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(meta)));
-        var res = await Http.PostAsync($"{Server}/evaluate", content);
+        System.Net.Http.HttpResponseMessage res;
+        try
+        {
+            res = await Http.PostAsync($"{Server}/evaluate", content);
+        }
+        catch (System.Net.Http.HttpRequestException ex)
+        {
+            GD.PrintErr($"{Tag} evaluate retry: {ex.GetBaseException().Message}");
+            await Task.Delay(500);
+            res = await Http.PostAsync($"{Server}/evaluate", content);
+        }
         using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
         if (doc.RootElement.GetProperty("p").ValueKind != JsonValueKind.Array)
         {
