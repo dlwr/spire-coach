@@ -15,6 +15,7 @@ using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
+using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.Events;
 using MegaCrit.Sts2.Core.Nodes.Potions;
@@ -57,6 +58,8 @@ public static class Probe
     private static (string Signature, List<CanvasItem> Anchors, List<string> Labels, float?[] P, float?[]? Dv)? _evaluated;
     // 一度評価した画面に戻ったときはサーバーに聞き直さない（セーブが書かれたら捨てる）
     private static readonly Dictionary<string, (float?[] P, float?[]? Dv)> Evaluated = [];
+    private static readonly List<string?> CombatTargets = [];
+    private static byte[] _combatState = [];
     // サーバーのミラーはセーブと評価を受け取った順に進むので、送信は 1 本の列に並べる
     private static Task _outbox = Task.CompletedTask;
 
@@ -181,7 +184,8 @@ public static class Probe
             _awaiting = null;
             Evaluated[ev.Signature] = (ev.P, ev.Dv);
             Rebuild(ev.Anchors.Select((a, i) => (a, i)).Where(x => ev.P[x.i] != null)
-                .Select(x => (x.a, x.a is NPotionHolder
+                .GroupBy(x => ev.Signature.StartsWith("Combat") && CombatTargets.ElementAtOrDefault(x.i) != null ? (object)x.a : x.i).Select(g => g.Count() == 1 ? g.First() : (a: g.First().a, i: -1))
+                .Select(x => x.i < 0 ? (x.a, TargetedBadge(ev.Anchors, ev.Labels, ev.P, x.a)) : (x.a, x.a is NPotionHolder
                     // ポーション枠は横に詰まっているので、枠の幅に収まるよう 2 行にする
                     ? (ev.Labels[x.i].StartsWith("用") ? "用" : "捨") + $" {ev.P[x.i]:0.00}" + (ev.Dv?[x.i] is { } pdv ? $"\nΔ{pdv:+0.00;-0.00}" : "")
                     : $"p {ev.P[x.i]:0.00}" + (ev.Dv?[x.i] is { } dv ? $"  ΔV {dv:+0.00;-0.00}" : ""))).ToList());
@@ -207,7 +211,7 @@ public static class Probe
         }
 
         var (decision, anchors, byLabel, required) = ReadDecision();
-        string signature = decision == null ? "" : decision.Kind + "|" + string.Join(",", decision.Choices.Select(c => c.Label));
+        string signature = decision == null ? "" : decision.Kind + "|" + decision.Context + "|" + string.Join(",", decision.Choices.Select(c => c.Label));
         if (signature == _signature)
             return;
         _signature = signature;
@@ -246,7 +250,7 @@ public static class Probe
                     ["kind"] = byLabel,
                     ["labels"] = (meta["labels"] as List<string>)!.Take(required).ToList(),
                     ["optional"] = (meta["labels"] as List<string>)!.Skip(required).ToList(),
-                    ["player"] = PlayerSnapshot(s.Players[0]),
+                    [byLabel == "COMBAT" ? "state" : "player"] = byLabel == "COMBAT" ? JsonDocument.Parse(_combatState).RootElement : PlayerSnapshot(s.Players[0]),
                 }))
             : new ByteArrayContent(Observation.Build(new RunSession(), decision, labels: true).Serialize());
         if (byLabel != null)
@@ -277,6 +281,15 @@ public static class Probe
                 _running = null;
             }
         }, "evaluate");
+    }
+
+    // 対象を選ぶカードやポーションは、対象ごとの確率を足して 1 つのバッジにし、いちばん良い対象を添える
+    private static string TargetedBadge(List<CanvasItem> anchors, List<string> labels, float?[] p, CanvasItem anchor)
+    {
+        var mine = anchors.Select((a, i) => (a, i)).Where(x => x.a == anchor && p[x.i] != null).Select(x => x.i).ToList();
+        int best = mine.MaxBy(i => p[i]!.Value);
+        string head = anchor is NPotionHolder ? "用" : "p";
+        return $"{head} {mine.Sum(i => p[i]!.Value):0.00}\n→{CombatTargets.ElementAtOrDefault(best) ?? "?"} {p[best]:0.00}";
     }
 
     private static async Task<int?> FetchFormat(string character)
@@ -374,7 +387,7 @@ public static class Probe
         if (mapOpen)
             return WithFrame(MapDecision(map!));
         if (CombatManager.Instance.IsInProgress)
-            return (null, [], null, 0);
+            return overlay == null ? CombatDecision() : (null, [], null, 0);
         if (overlay is NCardGridSelectionScreen grid)
         {
             if (RunSession.State.CurrentRoom is MerchantRoom)
@@ -399,6 +412,55 @@ public static class Probe
             _ => (null, [], null, 0),
         };
     }
+
+    // 候補の並びと文言はエンジンの RunSession.CombatDecision と同じ。局面は StateProbe の形で送り、サーバーのミラーが戦闘を追って探す
+    private static (Decision?, List<CanvasItem>, string?, int) CombatDecision()
+    {
+        var me = RunSession.State.Players[0];
+        var pcs = me.PlayerCombatState;
+        if (pcs == null || pcs.Phase != MegaCrit.Sts2.Core.Combat.PlayerTurnPhase.Play || RunManager.Instance.ActionExecutor.IsRunning || me.Creature.CombatState is not { } cs)
+            return (null, [], null, 0);
+        var root = ((SceneTree)Engine.GetMainLoop()).Root;
+        var holders = FindAll<NHandCardHolder>(root);
+        var targets = new List<MegaCrit.Sts2.Core.Entities.Creatures.Creature?> { null };
+        targets.AddRange(cs.Creatures.Where(c => c.IsAlive));
+        var choices = new List<(string, CanvasItem, string?)>();
+        var enemies = targets.Where(t => t is { IsPlayer: false }).ToList();
+        string? Name(MegaCrit.Sts2.Core.Entities.Creatures.Creature? t) =>
+            t == null ? null : t.IsPlayer ? "自分"
+            : enemies.Count(e => e!.Name == t.Name) > 1 ? $"{t.Name}#{enemies.Where(e => e!.Name == t.Name).ToList().IndexOf(t) + 1}" : t.Name;
+        foreach (var c in pcs.Hand.Cards)
+        {
+            if (!c.CanPlay(out _, out _))
+                continue;
+            if (holders.FirstOrDefault(h => h.CardModel == c) is not { } holder)
+                return (null, [], null, 0);
+            foreach (var t in targets.Where(c.CanPlayTargeting))
+                choices.Add((Target($"出 {c.Id.Entry}", t), holder, Name(t)));
+        }
+        if (FindAll<NEndTurnButton>(root).FirstOrDefault(b => b.IsVisibleInTree()) is not { } end)
+            return (null, [], null, 0);
+        choices.Add(("结束回合", end, null));
+        var potions = new List<(string, CanvasItem, string?)>();
+        var potionHolders = FindAll<NPotionHolder>(root).Where(h => h.Potion?.Model != null).ToList();
+        if (me.CanUseOrRemovePotions && !me.Creature.IsDead)
+            foreach (var p in me.Potions.Where(p => !p.IsQueued && p.PassesCustomUsabilityCheck && p.Usage is PotionUsage.AnyTime or PotionUsage.CombatOnly))
+                if (potionHolders.FirstOrDefault(h => h.Potion!.Model == p) is { } holder)
+                    foreach (var t in targets.Where(p.IsValidTarget))
+                        potions.Add((Target($"用 {p.Id.Entry}", t), holder, Name(t)));
+        _combatState = StateProbe.Json(new RunSession(), null);
+        var d = new Decision(DecisionKind.Combat) { Context = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(_combatState)) };
+        CombatTargets.Clear();
+        foreach (var (label, _, name) in choices.Concat(potions))
+        {
+            d.Add(ActionKind.None, label, () => { });
+            CombatTargets.Add(name);
+        }
+        return (d, choices.Concat(potions).Select(c => c.Item2).ToList(), "COMBAT", choices.Count);
+    }
+
+    private static string Target(string label, MegaCrit.Sts2.Core.Entities.Creatures.Creature? t) =>
+        t == null ? label : label + (t.IsPlayer ? " → 自己" : $" → {t.Monster?.Id.Entry}");
 
     private static (Decision?, List<CanvasItem>, string?, int) WithFrame((Decision?, List<CanvasItem>) r) => (r.Item1, r.Item2, null, 0);
 
