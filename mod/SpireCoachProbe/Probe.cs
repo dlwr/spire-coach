@@ -67,6 +67,7 @@ public static class Probe
 
     public static void Initialize()
     {
+        StartServer();
         var modDir = Path.Combine(Path.GetDirectoryName(OS.GetExecutablePath())!, "mods", "SpireCoachProbe");
         Vocab.Load(Path.Combine(modDir, "vocab.txt"));
         Observation.RouteSummary = true;
@@ -306,6 +307,30 @@ public static class Probe
         int best = mine.MaxBy(i => p[i]!.Value);
         string head = anchor is NPotionHolder ? "用" : "p";
         return $"{head} {mine.Sum(i => p[i]!.Value):0.00}\n→{CombatTargets.ElementAtOrDefault(best) ?? "?"} {p[best]:0.00}";
+    }
+
+    // 推論サーバーが動いていなければ、リポジトリの serve.ps1 で立ち上げる（ゲームを閉じても残し、次の起動で使い回す）
+    private static void StartServer()
+    {
+        var script = Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.UserProfile), "ghq", "github.com", "dlwr", "spire-coach", "serve.ps1");
+        try
+        {
+            using (var probe = new System.Net.Sockets.TcpClient())
+                if (probe.ConnectAsync("127.0.0.1", 8765).Wait(300))
+                    return;
+            if (!File.Exists(script))
+            {
+                GD.Print($"{Tag} サーバーの起動スクリプトがない: {script}");
+                return;
+            }
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("powershell.exe",
+                $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{script}\"") { UseShellExecute = true, WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden });
+            GD.Print($"{Tag} サーバーを起動した: {script}");
+        }
+        catch (Exception ex)
+        {
+            GD.Print($"{Tag} サーバーを起動できなかった: {ex.GetBaseException().Message}");
+        }
     }
 
     private static async Task<int?> FetchFormat(string character)
