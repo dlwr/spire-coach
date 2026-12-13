@@ -323,8 +323,12 @@ public static class Probe
                 GD.Print($"{Tag} サーバーの起動スクリプトがない: {script}");
                 return;
             }
+            // Steam はゲームの子プロセスが残っている間は起動中とみなすので、WMI に作らせて親子関係を切る
+            var serve = $"powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{script}\"";
+            var detach = "$si = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ShowWindow=[uint16]0}; " +
+                $"Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{{CommandLine='{serve}'; ProcessStartupInformation=$si}}";
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("powershell.exe",
-                $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{script}\"") { UseShellExecute = true, WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden });
+                $"-NoProfile -EncodedCommand {Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(detach))}") { UseShellExecute = false, CreateNoWindow = true });
             GD.Print($"{Tag} サーバーを起動した: {script}");
         }
         catch (Exception ex)
