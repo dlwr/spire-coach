@@ -201,15 +201,17 @@ diff --git i/game-v0.114.0/engine/Sts2Headless/GameShim.cs w/game-v0.114.0/engin
 index e1ab015..1d2af3d 100644
 --- i/game-v0.114.0/engine/Sts2Headless/GameShim.cs
 +++ w/game-v0.114.0/engine/Sts2Headless/GameShim.cs
-@@ -28,6 +28,7 @@ public static class GameShim
+@@ -28,6 +28,9 @@ public static class GameShim
          // 存档：训练不写盘
          NoOp(typeof(SaveManager), "SaveRun", "SaveSettings", "SaveProfile", "SaveRunHistory", "SaveProgressFile", "SavePrefsFile");
          NoOp(typeof(RunManager), "WriteReplay");   // 战斗回放写盘
++#if STS2_V115
 +        NoOp(typeof(MegaCrit.Sts2.Core.Modding.ModHelper), "RecordLogPath");   // v0.115 起：模组初始化时记录日志路径（调 Godot）
++#endif
          // 纯表现层命令（对白、思考气泡、特效、音效）：整类置空，返回默认值
          foreach (Type t in new[] { typeof(TalkCmd), typeof(ThinkCmd), typeof(VfxCmd), typeof(SfxCmd) }) SkipAll(t);
          // 本地化：原实现用 Godot 的 FileAccess/DirAccess 读 res://localization，改为读提取到磁盘的文件
-@@ -71,6 +72,9 @@ public static class GameShim
+@@ -71,6 +74,9 @@ public static class GameShim
          Step("保真补丁", () => FidelityPatches.Install(H));
          Step("无头修补", () => HeadlessFixes.Install(H));
          Step("开幕快照", () => ActStart.Install(H));
