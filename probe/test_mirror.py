@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 import numpy as np
 import sys
@@ -45,6 +46,20 @@ class MatchLabelsTest(unittest.TestCase):
 
     def test_optional_labels_take_unused_candidates_or_none(self):
         self.assertEqual(match_optional([1], ["用 X", "丢弃 X", "用 X"], ["买 A", "离开", "丢弃 X", "用 X"]), [1, 3, 2, None])
+
+
+class EventCombatSaveTest(unittest.TestCase):
+    """v0.115 のセーブなので、SPIRE_COACH_ENGINE にその版でビルドした Sts2Headless.dll を指定して走らせる。"""
+
+    def test_a_save_after_a_rewardless_event_combat_resumes_the_event(self):
+        save = json.loads((Path(__file__).parent / "fixtures/event-combat-won.save.json").read_text(encoding="utf-8"))
+        engine = open_engine(Path(os.environ["SPIRE_COACH_ENGINE"]) if "SPIRE_COACH_ENGINE" in os.environ else None)
+        try:
+            mirror = Mirror(engine, {"mode": "run", "labels": True, "route_summary": True, "obs_format": 28, "auto_gold": False, "auto_relics": False})
+            mirror.load(save)
+            self.assertEqual(mirror.locate_labels("REWARDS", ["离开", "丢弃 ENERGY_POTION"]), [0, 2])
+        finally:
+            engine.close()
 
 
 class MirrorTest(unittest.TestCase):

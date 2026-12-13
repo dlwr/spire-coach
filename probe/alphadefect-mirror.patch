@@ -246,7 +246,7 @@ index e0b97d3..402637e 100644
          var state = RunState.CreateForNewRun(new[] { player }, acts.Select(a => a.ToMutable()).ToList(),
              Array.Empty<ModifierModel>(), Mode, isCustom: false, ascension, seed);   // v0.113.0 加了 isCustom（选角色界面的普通局传 false）
          RunManager.Instance.SetUpNewSingleplayer(state, shouldSave: false);
-@@ -47,6 +50,26 @@ public static class HeadlessRun
+@@ -47,6 +50,29 @@ public static class HeadlessRun
          RunManager.Instance.Launch();
      }
  
@@ -268,6 +268,9 @@ index e0b97d3..402637e 100644
 +        RunManager.Instance.Launch();
 +        await RunManager.Instance.GenerateMap();
 +        await RunManager.Instance.LoadIntoLatestMapCoord(MegaCrit.Sts2.Core.Rooms.AbstractRoom.FromSerializable(save.PreFinishedRoom, state));
++        // 不给奖励的事件战斗（BattlewornDummy）：读档后界面上只有“继续”（NCombatUi.ProceedWithoutRewards），同 UiFlows.OnCombatWon 直接继续，回到事件发它自己的奖励
++        if (state.CurrentRoom is MegaCrit.Sts2.Core.Rooms.CombatRoom { IsPreFinished: true, ParentEventId: not null } room && !room.Encounter.ShouldGiveRewards)
++            await RunManager.Instance.ProceedFromTerminalRewardsScreenAsync();
 +    }
 +
      /// <summary>按游戏的单人开局流程开一局：建立后进入第一幕（Neow）。</summary>
