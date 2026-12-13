@@ -48,6 +48,19 @@ class MatchLabelsTest(unittest.TestCase):
         self.assertEqual(match_optional([1], ["用 X", "丢弃 X", "用 X"], ["买 A", "离开", "丢弃 X", "用 X"]), [1, 3, 2, None])
 
 
+class OpenEngineTest(unittest.TestCase):
+    def test_the_engine_starts_under_the_environment_inherited_from_the_game(self):
+        lib = Path("C:/Program Files (x86)/Steam/steamapps/common/Slay the Spire 2/libsentry.windows.release.x86_64.dll")
+        if not lib.exists():
+            self.skipTest("ゲームが入っていない")
+        os.environ["SENTRY_GODOT_LIB_PATH"] = str(lib)
+        engine = open_engine()
+        try:
+            self.assertEqual(parse(rpc(engine, dict(BASE, op="reset", seed="MT1"))).decision.name, "EVENT")
+        finally:
+            engine.close()
+
+
 class EventCombatSaveTest(unittest.TestCase):
     """v0.115 のセーブなので、SPIRE_COACH_ENGINE にその版でビルドした Sts2Headless.dll を指定して走らせる。"""
 

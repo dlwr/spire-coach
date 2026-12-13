@@ -8,6 +8,7 @@ MOD が送ってきた観測フレームとバイト単位で一致する局面�
 from __future__ import annotations
 
 import json
+import os
 import sys
 
 import numpy as np
@@ -32,6 +33,8 @@ STOP = {"COMBAT", "GAME_OVER"}
 
 def open_engine(dll: Path | None = None) -> envmod.Sts2Env:
     envmod.DOTNET = dotnet_root() / "dotnet"
+    # ゲームから起動されるとこの変数を引き継ぎ、エンジンが Godot の外で Sentry の拡張を読み込んでアクセス違反で落ちる
+    os.environ.pop("SENTRY_GODOT_LIB_PATH", None)
     return envmod.Sts2Env(**({"dll": dll} if dll else {}), labels=True)
 
 
