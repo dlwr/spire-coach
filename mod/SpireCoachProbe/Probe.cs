@@ -192,12 +192,14 @@ public static class Probe
                 : ev.P.Select((w, j) => (w, j)).Where(y => y.w != null && ev.Labels[y.j] == ev.Labels[i] && SameCard.GetValueOrDefault(ev.Anchors[y.j]) == k
                     && (!combat || CombatTargets.ElementAtOrDefault(y.j) == CombatTargets.ElementAtOrDefault(i))).Sum(y => y.w)).ToArray();
             ev = ev with { P = merged };
-            Rebuild(ev.Anchors.Select((a, i) => (a, i)).Where(x => ev.P[x.i] != null)
+            // 占いは候補が 200 近くあるので、上位 3 つだけ出す
+            float? top = ev.Labels.Any(l => l.StartsWith("小 (")) ? ev.P.Where(v => v != null).OrderByDescending(v => v).Take(3).Last() : null;
+            Rebuild(ev.Anchors.Select((a, i) => (a, i)).Where(x => ev.P[x.i] != null && !(ev.P[x.i] < top))
                 .GroupBy(x => ev.Signature.StartsWith("Combat") && CombatTargets.ElementAtOrDefault(x.i) != null ? (object)x.a : x.i).Select(g => g.Count() == 1 ? g.First() : (a: g.First().a, i: -1))
                 .Select(x => x.i < 0 ? (x.a, TargetedBadge(ev.Anchors, ev.Labels, ev.P, x.a)) : (x.a, x.a is NPotionHolder
                     // ポーション枠は横に詰まっているので、枠の幅に収まるよう 2 行にする
                     ? (ev.Labels[x.i].StartsWith("用") ? "用" : "捨") + $" {ev.P[x.i]:0.00}" + (ev.Dv?[x.i] is { } pdv ? $"\nΔ{pdv:+0.00;-0.00}" : "")
-                    : $"p {ev.P[x.i]:0.00}" + (ev.Dv?[x.i] is { } dv ? $"  ΔV {dv:+0.00;-0.00}" : ""))).ToList());
+                    : (top == null ? "p" : ev.Labels[x.i][..1]) + $" {ev.P[x.i]:0.00}" + (ev.Dv?[x.i] is { } dv ? $"  ΔV {dv:+0.00;-0.00}" : ""))).ToList());
         }
 
         // 重みはキャラごとに違い、観測の形式も重みごとに違う
@@ -447,6 +449,12 @@ public static class Probe
             return overlay == null ? CombatDecision() : (null, [], null, 0);
         if (overlay is NRewardsScreen rewards)
             return ByLabel("REWARDS", RewardChoices(rewards), FindAll<NProceedButton>(rewards).Where(b => b.IsVisibleInTree()).Take(1).Select(b => ("离开", (CanvasItem)b)));
+        // 占いの盤面。エンジンは 1 回掘るごとに、まだ隠れているマスそれぞれを小・大の道具で掘る手を候補にする
+        if (overlay is MegaCrit.Sts2.Core.Nodes.Events.Custom.CrystalSphere.NCrystalSphereScreen sphere)
+            return Traverse.Create(sphere).Field<MegaCrit.Sts2.Core.Events.Custom.CrystalSphereEvent.CrystalSphereMinigame>("_entity").Value is { IsFinished: false }
+                ? ByLabel("MINIGAME", FindAll<MegaCrit.Sts2.Core.Nodes.Events.Custom.CrystalSphere.NCrystalSphereCell>(sphere).Where(c => c.Entity.IsHidden)
+                    .SelectMany(c => new[] { ($"小 ({c.Entity.X},{c.Entity.Y})", (CanvasItem)c), ($"大 ({c.Entity.X},{c.Entity.Y})", (CanvasItem)c) }).ToList())
+                : (null, [], null, 0);
         if (overlay != null)
             return (null, [], null, 0);
         var root = ((SceneTree)Engine.GetMainLoop()).Root;
