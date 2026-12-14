@@ -204,5 +204,21 @@ class LocateCombatTest(unittest.TestCase):
         self.assertEqual(mirror.frame([1]), rpc(self.env, {"op": "restore", "slot": 0, "replay": [1]}))
 
 
+class MinigameTest(unittest.TestCase):
+    """v0.115 のセーブなので、SPIRE_COACH_ENGINE にその版でビルドした Sts2Headless.dll を指定して走らせる。"""
+    def test_the_mirror_follows_each_divination(self):
+        save = json.loads((Path(__file__).parent / "fixtures/crystal-sphere.save.json").read_text(encoding="utf-8"))
+        engine = open_engine(Path(os.environ["SPIRE_COACH_ENGINE"]) if "SPIRE_COACH_ENGINE" in os.environ else None)
+        try:
+            mirror = Mirror(engine, {"mode": "run", "labels": True, "route_summary": True, "obs_format": 28, "auto_gold": False, "auto_relics": False})
+            mirror.load(save)
+            for path in ([0], [0, 1], [0, 1, 0]):
+                labels = list(parse(mirror.frame(path)).labels)
+                self.assertEqual(mirror.locate_labels("MINIGAME", labels), list(range(len(labels))))
+                self.assertEqual(mirror.path, path)
+        finally:
+            engine.close()
+
+
 if __name__ == "__main__":
     unittest.main()
