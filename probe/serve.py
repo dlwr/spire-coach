@@ -179,7 +179,7 @@ def main() -> None:
             if pick is not None:
                 pick = match_optional(pick, want.get("optional", []), list(o.labels))
             eid = None
-            if located and not combat:  # 戦闘は 1 手ごとに局面が変わるので ΔV は出さない
+            if located and not combat and o.decision.name != "MINIGAME":  # 戦闘は 1 手ごとに局面が変わるので、占いは候補が 200 近くあるので ΔV は出さない
                 eid = st.name
                 pending.update(id=eid, record=record, path=mirror.path, pick=pick)
             self.reply({"p": p if pick is None else [None if i is None else p[i] for i in pick], "v": float(v[0]), "dv": None, "id": eid})

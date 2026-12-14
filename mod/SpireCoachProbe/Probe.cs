@@ -59,8 +59,6 @@ public static class Probe
     // 一度評価した画面に戻ったときはサーバーに聞き直さない（セーブが書かれたら捨てる）
     private static readonly Dictionary<string, (float?[] P, float?[]? Dv)> Evaluated = [];
     private static readonly List<string?> CombatTargets = [];
-    // 同じ札（強化・エンチャント・コストまで同じ）が手札に何枚あっても手は同じなので、モデルが札ごとに分けた確率を足して見せる
-    private static readonly Dictionary<CanvasItem, string> SameCard = [];
     private static byte[] _combatState = [];
     // サーバーのミラーはセーブと評価を受け取った順に進むので、送信は 1 本の列に並べる
     private static Task _outbox = Task.CompletedTask;
@@ -186,18 +184,14 @@ public static class Probe
             _evaluated = null;
             _awaiting = null;
             Evaluated[ev.Signature] = (ev.P, ev.Dv);
-            // 同じ種類の敵が 2 体いると対象の文言が同じになるので、対象は表示名（#n 付き）で見分ける
-            bool combat = ev.Signature.StartsWith("Combat");
-            var merged = ev.P.Select((v, i) => v == null || !SameCard.TryGetValue(ev.Anchors[i], out var k) ? v
-                : ev.P.Select((w, j) => (w, j)).Where(y => y.w != null && ev.Labels[y.j] == ev.Labels[i] && SameCard.GetValueOrDefault(ev.Anchors[y.j]) == k
-                    && (!combat || CombatTargets.ElementAtOrDefault(y.j) == CombatTargets.ElementAtOrDefault(i))).Sum(y => y.w)).ToArray();
-            ev = ev with { P = merged };
-            Rebuild(ev.Anchors.Select((a, i) => (a, i)).Where(x => ev.P[x.i] != null)
+            // 占いは候補が 200 近くあるので、上位 3 つだけ出す
+            float? top = ev.Labels.Any(l => l.StartsWith("小 (")) ? ev.P.Where(v => v != null).OrderByDescending(v => v).Take(3).Last() : null;
+            Rebuild(ev.Anchors.Select((a, i) => (a, i)).Where(x => ev.P[x.i] != null && !(ev.P[x.i] < top))
                 .GroupBy(x => ev.Signature.StartsWith("Combat") && CombatTargets.ElementAtOrDefault(x.i) != null ? (object)x.a : x.i).Select(g => g.Count() == 1 ? g.First() : (a: g.First().a, i: -1))
                 .Select(x => x.i < 0 ? (x.a, TargetedBadge(ev.Anchors, ev.Labels, ev.P, x.a)) : (x.a, x.a is NPotionHolder
                     // ポーション枠は横に詰まっているので、枠の幅に収まるよう 2 行にする
                     ? (ev.Labels[x.i].StartsWith("用") ? "用" : "捨") + $" {ev.P[x.i]:0.00}" + (ev.Dv?[x.i] is { } pdv ? $"\nΔ{pdv:+0.00;-0.00}" : "")
-                    : $"p {ev.P[x.i]:0.00}" + (ev.Dv?[x.i] is { } dv ? $"  ΔV {dv:+0.00;-0.00}" : ""))).ToList());
+                    : (top == null ? "p" : ev.Labels[x.i][..1]) + $" {ev.P[x.i]:0.00}" + (ev.Dv?[x.i] is { } dv ? $"  ΔV {dv:+0.00;-0.00}" : ""))).ToList());
         }
 
         // 重みはキャラごとに違い、観測の形式も重みごとに違う
@@ -323,8 +317,12 @@ public static class Probe
                 GD.Print($"{Tag} サーバーの起動スクリプトがない: {script}");
                 return;
             }
+            // Steam はゲームの子プロセスが残っている間は起動中とみなすので、WMI に作らせて親子関係を切る
+            var serve = $"powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{script}\"";
+            var detach = "$si = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ShowWindow=[uint16]0}; " +
+                $"Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{{CommandLine='{serve}'; ProcessStartupInformation=$si}}";
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("powershell.exe",
-                $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{script}\"") { UseShellExecute = true, WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden });
+                $"-NoProfile -EncodedCommand {Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(detach))}") { UseShellExecute = false, CreateNoWindow = true });
             GD.Print($"{Tag} サーバーを起動した: {script}");
         }
         catch (Exception ex)
@@ -443,6 +441,12 @@ public static class Probe
             return overlay == null ? CombatDecision() : (null, [], null, 0);
         if (overlay is NRewardsScreen rewards)
             return ByLabel("REWARDS", RewardChoices(rewards), FindAll<NProceedButton>(rewards).Where(b => b.IsVisibleInTree()).Take(1).Select(b => ("离开", (CanvasItem)b)));
+        // 占いの盤面。エンジンは 1 回掘るごとに、まだ隠れているマスそれぞれを小・大の道具で掘る手を候補にする
+        if (overlay is MegaCrit.Sts2.Core.Nodes.Events.Custom.CrystalSphere.NCrystalSphereScreen sphere)
+            return Traverse.Create(sphere).Field<MegaCrit.Sts2.Core.Events.Custom.CrystalSphereEvent.CrystalSphereMinigame>("_entity").Value is { IsFinished: false }
+                ? ByLabel("MINIGAME", FindAll<MegaCrit.Sts2.Core.Nodes.Events.Custom.CrystalSphere.NCrystalSphereCell>(sphere).Where(c => c.Entity.IsHidden)
+                    .SelectMany(c => new[] { ($"小 ({c.Entity.X},{c.Entity.Y})", (CanvasItem)c), ($"大 ({c.Entity.X},{c.Entity.Y})", (CanvasItem)c) }).ToList())
+                : (null, [], null, 0);
         if (overlay != null)
             return (null, [], null, 0);
         var root = ((SceneTree)Engine.GetMainLoop()).Root;
@@ -467,9 +471,6 @@ public static class Probe
         var pcs = me.PlayerCombatState;
         var root = ((SceneTree)Engine.GetMainLoop()).Root;
         var holders = FindAll<NHandCardHolder>(root);
-        SameCard.Clear();
-        foreach (var h in holders.Where(h => h.CardModel != null))
-            SameCard[h] = CardKey(h.CardModel!);
         // 手札から札を選ぶ（サバイバーで捨てるなど）。エンジンでは戦闘中の CardSelect で、候補は選べる手札を手札の順に並べたもの
         if (pcs != null && NPlayerHand.Instance is { IsInCardSelection: true } hand)
             return ByLabel("CARD_SELECT", pcs.Hand.Cards
@@ -513,13 +514,6 @@ public static class Probe
             CombatTargets.Add(name);
         }
         return (d, choices.Concat(potions).Select(c => c.Item2).ToList(), "COMBAT", choices.Count);
-    }
-
-    private static string CardKey(CardModel c)
-    {
-        string cost;
-        try { cost = c.EnergyCost.CostsX ? "X" : c.EnergyCost.GetWithModifiers(CostModifiers.All).ToString(); } catch { cost = "?"; }
-        return $"{c.Id.Entry}|{c.CurrentUpgradeLevel}|{c.Enchantment?.Id.Entry}|{cost}|{c.BaseReplayCount}";
     }
 
     private static string Target(string label, MegaCrit.Sts2.Core.Entities.Creatures.Creature? t) =>

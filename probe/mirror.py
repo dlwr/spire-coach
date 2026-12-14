@@ -156,6 +156,9 @@ class Mirror:
             o = parse(raw)
             if o.decision.name != kind or (pick := match_labels(labels, list(o.labels))) is None:
                 return None
+            # 占いは掘るたびに候補が減るだけなので、掘る前の局面に一致させない
+            if kind == "MINIGAME" and len(o.labels) != len(labels):
+                return None
             if kind == "CARD_SELECT" and (picked >= 0 and int((o.tok_ints[:, 0] == SELECTED_CARD).sum()) != picked
                                           or picked < 0 and extra_picks(labels, list(o.labels))):
                 return None
