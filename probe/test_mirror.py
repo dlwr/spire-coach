@@ -74,6 +74,22 @@ class EventCombatSaveTest(unittest.TestCase):
             engine.close()
 
 
+class HookChoiceTest(unittest.TestCase):
+
+    def test_a_choice_at_turn_start_opens_after_the_rest_of_the_turn_start(self):
+        """Choices Paradox の選択画面が開く時点で、リビングシールドの Rampart はもうタレット操作員にブロックを付けている。"""
+        save = json.loads((Path(__file__).parent / "fixtures/choices-paradox-rampart.save.json").read_text(encoding="utf-8"))
+        engine = open_engine(Path(os.environ["SPIRE_COACH_ENGINE"]) if "SPIRE_COACH_ENGINE" in os.environ else None)
+        try:
+            mirror = Mirror(engine, {"mode": "run", "labels": True, "route_summary": True, "obs_format": 28, "auto_gold": False, "auto_relics": False})
+            mirror.load(save)
+            mirror.frame([])
+            state = json.loads(rpc(engine, {"op": "state"}))
+            self.assertEqual((state["decision"], [e["block"] for e in state["enemies"]]), ("CardSelect", [0, 25]))
+        finally:
+            engine.close()
+
+
 class MirrorTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
