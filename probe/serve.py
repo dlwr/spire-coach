@@ -39,7 +39,7 @@ def main() -> None:
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
 
-    game = a.ad / "game-v0.114.0"
+    game = a.ad / "game-v0.115.0"
     sys.path[:0] = [str(game / "python"), str(game / "tools")]
     import torch
     from ability_test import load_net

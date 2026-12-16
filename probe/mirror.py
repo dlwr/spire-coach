@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mirror_check import diff  # noqa: E402
 from offcombat import AD_DEFAULT, dotnet_root  # noqa: E402
 
-GAME = AD_DEFAULT / "game-v0.114.0"
+GAME = AD_DEFAULT / "game-v0.115.0"
 sys.path.insert(0, str(GAME / "python"))
 from sts2env import env as envmod  # noqa: E402
 from sts2env.protocol import parse  # noqa: E402

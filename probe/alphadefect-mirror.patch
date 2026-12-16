@@ -1,7 +1,7 @@
-diff --git i/game-v0.114.0/engine/Sts2Headless/Engine/Branch.cs w/game-v0.114.0/engine/Sts2Headless/Engine/Branch.cs
+diff --git i/game-v0.115.0/engine/Sts2Headless/Engine/Branch.cs w/game-v0.115.0/engine/Sts2Headless/Engine/Branch.cs
 index a47a06a..3e2ccdd 100644
---- i/game-v0.114.0/engine/Sts2Headless/Engine/Branch.cs
-+++ w/game-v0.114.0/engine/Sts2Headless/Engine/Branch.cs
+--- i/game-v0.115.0/engine/Sts2Headless/Engine/Branch.cs
++++ w/game-v0.115.0/engine/Sts2Headless/Engine/Branch.cs
 @@ -141,7 +141,8 @@ public static class Branch
          }
          info["regenerated_acts"] = regen;
@@ -12,175 +12,10 @@ index a47a06a..3e2ccdd 100644
          {
              SetBacking(ev, "Rng", new Rng(Mix(salt, 600)));
              info["event_rng"] = ev.Id.Entry;
-diff --git i/game-v0.114.0/engine/Sts2Headless/Engine/Compat/Sts2Api.cs w/game-v0.114.0/engine/Sts2Headless/Engine/Compat/Sts2Api.cs
-new file mode 100644
-index 0000000..2cbe728
---- /dev/null
-+++ w/game-v0.114.0/engine/Sts2Headless/Engine/Compat/Sts2Api.cs
-@@ -0,0 +1,33 @@
-+using MegaCrit.Sts2.Core.Commands;
-+using MegaCrit.Sts2.Core.Entities.Creatures;
-+using MegaCrit.Sts2.Core.Entities.Players;
-+using MegaCrit.Sts2.Core.Hooks;
-+using MegaCrit.Sts2.Core.Models;
-+using MegaCrit.Sts2.Core.Runs;
-+using MegaCrit.Sts2.Core.Combat;
-+using MegaCrit.Sts2.Core.ValueProps;
-+
-+namespace Sts2Headless;
-+
-+/// <summary>引擎（v0.114.0）と、新しい版の実機に入れる MOD（STS2_V115）で名前や引数が変わったゲーム API。</summary>
-+public static class Sts2Api
-+{
-+    public static decimal ModifyHpLost(IRunState runState, ICombatState? combatState, Creature target, decimal amount, ValueProp props, Creature? dealer, CardModel? cardSource, HpLossHookPhase phases, out IEnumerable<AbstractModel> modifiers) =>
-+#if STS2_V115
-+        Hook.ModifyHpLost(runState, combatState, target, amount, props, dealer, cardSource, DamagePreviewTiming.Immediate, phases, out modifiers);
-+#else
-+        Hook.ModifyHpLost(runState, combatState, target, amount, props, dealer, cardSource, phases, out modifiers);
-+#endif
-+
-+#if STS2_V115
-+    public static int MelodiesThisTurn(Player p) => MelodyCmd.MelodyCount(p);
-+    public static bool PlayedWahThisTurn(Player p) => MelodyCmd.HasWahMelody(p);
-+    public static bool PlayedChoThisTurn(Player p) => MelodyCmd.HasChoMelody(p);
-+    public static bool PlayedKiThisTurn(Player p) => MelodyCmd.HasKiMelody(p);
-+#else
-+    public static int MelodiesThisTurn(Player p) => MelodyCmd.MelodiesThisTurn(p);
-+    public static bool PlayedWahThisTurn(Player p) => MelodyCmd.PlayedWahThisTurn(p);
-+    public static bool PlayedChoThisTurn(Player p) => MelodyCmd.PlayedChoThisTurn(p);
-+    public static bool PlayedKiThisTurn(Player p) => MelodyCmd.PlayedKiThisTurn(p);
-+#endif
-+}
-diff --git i/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Cand29.cs w/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Cand29.cs
-index 47350d6..e84d7e1 100644
---- i/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Cand29.cs
-+++ w/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Cand29.cs
-@@ -467,7 +467,7 @@ public sealed partial class Observation
-                     {
-                         float sd = v, b2 = Math.Min(blk2, sd); blk2 -= b2; sd -= b2;
-                         if (sd <= 0) continue;
--                        try { sd = (float)MegaCrit.Sts2.Core.Hooks.Hook.ModifyHpLost(RunSession.State, cs, f, (decimal)sd, ValueProp.Unpowered, me.Creature, null, MegaCrit.Sts2.Core.Hooks.HpLossHookPhase.All, out _); } catch { }
-+                        try { sd = (float)Sts2Headless.Sts2Api.ModifyHpLost(RunSession.State, cs, f, (decimal)sd, ValueProp.Unpowered, me.Creature, null, MegaCrit.Sts2.Core.Hooks.HpLossHookPhase.All, out _); } catch { }
-                         more += MathF.Floor(Math.Max(0, sd));
-                     }
-                     if (Math.Min(lost + more, ShellLeft(f)) >= f.CurrentHp) (skip = skip == null ? new List<Creature>() : skip.ToList()).Add(f);
-diff --git i/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Candidates.cs w/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Candidates.cs
-index f28fdc1..26e1cbc 100644
---- i/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Candidates.cs
-+++ w/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Candidates.cs
-@@ -226,7 +226,7 @@ public sealed partial class Observation
-                         {
-                             float sd = v, b2 = Math.Min(blk2, sd); blk2 -= b2; sd -= b2;
-                             if (sd <= 0) continue;
--                            try { sd = (float)MegaCrit.Sts2.Core.Hooks.Hook.ModifyHpLost(RunSession.State, csx, f, (decimal)sd, MegaCrit.Sts2.Core.ValueProps.ValueProp.Unpowered, me.Creature, null, MegaCrit.Sts2.Core.Hooks.HpLossHookPhase.All, out _); } catch { }
-+                            try { sd = (float)Sts2Headless.Sts2Api.ModifyHpLost(RunSession.State, csx, f, (decimal)sd, MegaCrit.Sts2.Core.ValueProps.ValueProp.Unpowered, me.Creature, null, MegaCrit.Sts2.Core.Hooks.HpLossHookPhase.All, out _); } catch { }
-                             more += MathF.Floor(Math.Max(0, sd));
-                         }
-                         if (Math.Min(lost + more, ShellLeft(f)) >= f.CurrentHp) (skip = skip == null ? new List<Creature>() : skip.ToList()).Add(f);
-diff --git i/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Characters/Defect.cs w/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Characters/Defect.cs
-index d174c40..ba15eed 100644
---- i/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Characters/Defect.cs
-+++ w/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Characters/Defect.cs
-@@ -133,7 +133,7 @@ public sealed partial class Observation
-                 float d = HitDmg(cs, f, me.Creature, (decimal)v, MegaCrit.Sts2.Core.ValueProps.ValueProp.Unpowered, null);
-                 float b = Math.Min(blk[f], d); blk[f] -= b; d -= b;
-                 if (d <= 0) return;
--                try { d = (float)MegaCrit.Sts2.Core.Hooks.Hook.ModifyHpLost(RunSession.State, cs, f, (decimal)d, MegaCrit.Sts2.Core.ValueProps.ValueProp.Unpowered, me.Creature, null, MegaCrit.Sts2.Core.Hooks.HpLossHookPhase.All, out _); } catch { }
-+                try { d = (float)Sts2Headless.Sts2Api.ModifyHpLost(RunSession.State, cs, f, (decimal)d, MegaCrit.Sts2.Core.ValueProps.ValueProp.Unpowered, me.Creature, null, MegaCrit.Sts2.Core.Hooks.HpLossHookPhase.All, out _); } catch { }
-                 lost[f] = Math.Min(lost[f] + MathF.Floor(d), ShellLeft(f));
-                 if (lost[f] >= f.CurrentHp) { live.Remove(f); (kills ??= new()).Add(f); }
-             }
-diff --git i/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Characters/Defect29.cs w/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Characters/Defect29.cs
-index af24918..e815e77 100644
---- i/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Characters/Defect29.cs
-+++ w/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Characters/Defect29.cs
-@@ -89,7 +89,7 @@ public sealed partial class Observation
-                 float d = HitDmg(cs, f, me.Creature, (decimal)v, MegaCrit.Sts2.Core.ValueProps.ValueProp.Unpowered, null);
-                 float b = Math.Min(blk[f], d); blk[f] -= b; d -= b;
-                 if (d <= 0) return;
--                try { d = (float)MegaCrit.Sts2.Core.Hooks.Hook.ModifyHpLost(RunSession.State, cs, f, (decimal)d, MegaCrit.Sts2.Core.ValueProps.ValueProp.Unpowered, me.Creature, null, MegaCrit.Sts2.Core.Hooks.HpLossHookPhase.All, out _); } catch { }
-+                try { d = (float)Sts2Headless.Sts2Api.ModifyHpLost(RunSession.State, cs, f, (decimal)d, MegaCrit.Sts2.Core.ValueProps.ValueProp.Unpowered, me.Creature, null, MegaCrit.Sts2.Core.Hooks.HpLossHookPhase.All, out _); } catch { }
-                 lost[f] = Math.Min(lost[f] + MathF.Floor(d), ShellLeft(f));
-                 if (lost[f] >= f.CurrentHp) { live.Remove(f); (kills ??= new()).Add(f); }
-             }
-diff --git i/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Characters/Fool.cs w/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Characters/Fool.cs
-index 3fef04d..cd52a36 100644
---- i/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Characters/Fool.cs
-+++ w/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Characters/Fool.cs
-@@ -51,7 +51,7 @@ public sealed partial class Observation
-             _f[7] = PlayedWah(me) ? 1 : 0;
-             _f[8] = PlayedCho(me) ? 1 : 0;
-             _f[9] = PlayedKi(me) ? 1 : 0;
--            _f[10] = MegaCrit.Sts2.Core.Commands.MelodyCmd.MelodiesThisTurn(me);
-+            _f[10] = Sts2Headless.Sts2Api.MelodiesThisTurn(me);
-             _f[11] = MelodyCardsPlayedThisTurn(me);
-             Emit(null, TokenKind.CombatStat, 0, Zone.Ally, playerTok, 0);
-         }
-@@ -107,7 +107,7 @@ public sealed partial class Observation
-             var cs = me.Creature.CombatState!;
-             var props = MegaCrit.Sts2.Core.ValueProps.ValueProp.Unblockable | MegaCrit.Sts2.Core.ValueProps.ValueProp.Unpowered | MegaCrit.Sts2.Core.ValueProps.ValueProp.Move;
-             decimal d = card.DynamicVars.HpLoss.BaseValue;
--            d = MegaCrit.Sts2.Core.Hooks.Hook.ModifyHpLost(cs.RunState, cs, me.Creature, d, props, me.Creature, card, MegaCrit.Sts2.Core.Hooks.HpLossHookPhase.All, out _);
-+            d = Sts2Headless.Sts2Api.ModifyHpLost(cs.RunState, cs, me.Creature, d, props, me.Creature, card, MegaCrit.Sts2.Core.Hooks.HpLossHookPhase.All, out _);
-             return MathF.Floor((float)d);
-         }
-         catch { return 0; }
-diff --git i/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Characters/Ironclad.cs w/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Characters/Ironclad.cs
-index 8dc8833..4059ddc 100644
---- i/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Characters/Ironclad.cs
-+++ w/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Characters/Ironclad.cs
-@@ -32,7 +32,7 @@ public sealed partial class Observation
-             var props = MegaCrit.Sts2.Core.ValueProps.ValueProp.Unblockable | MegaCrit.Sts2.Core.ValueProps.ValueProp.Unpowered | MegaCrit.Sts2.Core.ValueProps.ValueProp.Move;
-             float d = HitDmg(cs, me.Creature, me.Creature, hv.BaseValue, props, card);
-             if (d <= 0) return 0;
--            try { d = (float)MegaCrit.Sts2.Core.Hooks.Hook.ModifyHpLost(cs.RunState, cs, me.Creature, (decimal)d, props, me.Creature, card, MegaCrit.Sts2.Core.Hooks.HpLossHookPhase.All, out _); } catch { }
-+            try { d = (float)Sts2Headless.Sts2Api.ModifyHpLost(cs.RunState, cs, me.Creature, (decimal)d, props, me.Creature, card, MegaCrit.Sts2.Core.Hooks.HpLossHookPhase.All, out _); } catch { }
-             return MathF.Floor(Math.Max(0, d));
-         }
-         catch { return 0; }
-diff --git i/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Damage.cs w/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Damage.cs
-index f0aa2ee..d62e9a8 100644
---- i/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Damage.cs
-+++ w/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Damage.cs
-@@ -57,7 +57,7 @@ public sealed partial class Observation
-             float d = h.Dmg;
-             if (h.Blockable) { float b = Math.Min(block, d); block -= b; d -= b; }
-             if (d <= 0) continue;
--            try { d = (float)MegaCrit.Sts2.Core.Hooks.Hook.ModifyHpLost(RunSession.State, f.CombatState, f, (decimal)d, h.Props, h.Dealer, h.Card, MegaCrit.Sts2.Core.Hooks.HpLossHookPhase.All, out _); } catch { }
-+            try { d = (float)Sts2Headless.Sts2Api.ModifyHpLost(RunSession.State, f.CombatState, f, (decimal)d, h.Props, h.Dealer, h.Card, MegaCrit.Sts2.Core.Hooks.HpLossHookPhase.All, out _); } catch { }
-             loss += MathF.Floor(d);
-         }
-         return Math.Min(loss, ShellLeft(f));
-@@ -97,7 +97,7 @@ public sealed partial class Observation
-         {
-             float unb = Math.Max(0, perHit - block); block = Math.Max(0, block - perHit);
-             if (unb <= 0) continue;
--            try { unb = (float)MegaCrit.Sts2.Core.Hooks.Hook.ModifyHpLost(RunSession.State, f.CombatState, f, (decimal)unb, MegaCrit.Sts2.Core.ValueProps.ValueProp.Move, me, card, MegaCrit.Sts2.Core.Hooks.HpLossHookPhase.All, out _); } catch { }
-+            try { unb = (float)Sts2Headless.Sts2Api.ModifyHpLost(RunSession.State, f.CombatState, f, (decimal)unb, MegaCrit.Sts2.Core.ValueProps.ValueProp.Move, me, card, MegaCrit.Sts2.Core.Hooks.HpLossHookPhase.All, out _); } catch { }
-             loss += V20 || F113 ? MathF.Floor(unb) : unb;      // 格式 20：每段掉血截掉小数（Creature.LoseHpInternal 的 (int)）；F113 第六轮：格式 19 也截
-         }
-         return Math.Min(loss, ShellLeft(f));
-diff --git i/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Memo.cs w/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Memo.cs
-index 3fa450f..e49ec43 100644
---- i/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Memo.cs
-+++ w/game-v0.114.0/engine/Sts2Headless/Engine/Obs/Memo.cs
-@@ -205,9 +205,9 @@ public sealed partial class Observation
-     {
-         static bool Ask(MegaCrit.Sts2.Core.Entities.Players.Player p, int k) => k switch
-         {
--            0 => MegaCrit.Sts2.Core.Commands.MelodyCmd.PlayedWahThisTurn(p),
--            1 => MegaCrit.Sts2.Core.Commands.MelodyCmd.PlayedChoThisTurn(p),
--            _ => MegaCrit.Sts2.Core.Commands.MelodyCmd.PlayedKiThisTurn(p),
-+            0 => Sts2Headless.Sts2Api.PlayedWahThisTurn(p),
-+            1 => Sts2Headless.Sts2Api.PlayedChoThisTurn(p),
-+            _ => Sts2Headless.Sts2Api.PlayedKiThisTurn(p),
-         };
-         var m = Memo;
-         if (m == null) return Ask(p, k);
-diff --git i/game-v0.114.0/engine/Sts2Headless/Engine/RunSession.cs w/game-v0.114.0/engine/Sts2Headless/Engine/RunSession.cs
+diff --git i/game-v0.115.0/engine/Sts2Headless/Engine/RunSession.cs w/game-v0.115.0/engine/Sts2Headless/Engine/RunSession.cs
 index a93a1b3..324e8ab 100644
---- i/game-v0.114.0/engine/Sts2Headless/Engine/RunSession.cs
-+++ w/game-v0.114.0/engine/Sts2Headless/Engine/RunSession.cs
+--- i/game-v0.115.0/engine/Sts2Headless/Engine/RunSession.cs
++++ w/game-v0.115.0/engine/Sts2Headless/Engine/RunSession.cs
 @@ -190,6 +190,15 @@ public sealed class RunSession : IDisposable
          return s;
      }
@@ -197,21 +32,11 @@ index a93a1b3..324e8ab 100644
      public static RunSession StartCombat(CombatSpec spec)
      {
          var s = Begin(() => CombatSetup.Start(spec), combatOnly: true);
-diff --git i/game-v0.114.0/engine/Sts2Headless/GameShim.cs w/game-v0.114.0/engine/Sts2Headless/GameShim.cs
-index e1ab015..1d2af3d 100644
---- i/game-v0.114.0/engine/Sts2Headless/GameShim.cs
-+++ w/game-v0.114.0/engine/Sts2Headless/GameShim.cs
-@@ -28,6 +28,9 @@ public static class GameShim
-         // 存档：训练不写盘
-         NoOp(typeof(SaveManager), "SaveRun", "SaveSettings", "SaveProfile", "SaveRunHistory", "SaveProgressFile", "SavePrefsFile");
-         NoOp(typeof(RunManager), "WriteReplay");   // 战斗回放写盘
-+#if STS2_V115
-+        NoOp(typeof(MegaCrit.Sts2.Core.Modding.ModHelper), "RecordLogPath");   // v0.115 起：模组初始化时记录日志路径（调 Godot）
-+#endif
-         // 纯表现层命令（对白、思考气泡、特效、音效）：整类置空，返回默认值
-         foreach (Type t in new[] { typeof(TalkCmd), typeof(ThinkCmd), typeof(VfxCmd), typeof(SfxCmd) }) SkipAll(t);
-         // 本地化：原实现用 Godot 的 FileAccess/DirAccess 读 res://localization，改为读提取到磁盘的文件
-@@ -71,6 +74,9 @@ public static class GameShim
+diff --git i/game-v0.115.0/engine/Sts2Headless/GameShim.cs w/game-v0.115.0/engine/Sts2Headless/GameShim.cs
+index 1a068be..c37f9a9 100644
+--- i/game-v0.115.0/engine/Sts2Headless/GameShim.cs
++++ w/game-v0.115.0/engine/Sts2Headless/GameShim.cs
+@@ -74,6 +74,9 @@ public static class GameShim
          Step("保真补丁", () => FidelityPatches.Install(H));
          Step("无头修补", () => HeadlessFixes.Install(H));
          Step("开幕快照", () => ActStart.Install(H));
@@ -221,10 +46,10 @@ index e1ab015..1d2af3d 100644
          Step("假界面", () => FakeScreens.Install(H));
          Step("事件选项记录", () => EventOptionTracker.Install(H));
          Step("已知抽牌堆顶", () => Observation.DrawTop.Install(H));      // 已知的抽牌堆顶部（观测格式 20）：只记牌堆操作，不改游戏状态
-diff --git i/game-v0.114.0/engine/Sts2Headless/HeadlessRun.cs w/game-v0.114.0/engine/Sts2Headless/HeadlessRun.cs
-index e0b97d3..402637e 100644
---- i/game-v0.114.0/engine/Sts2Headless/HeadlessRun.cs
-+++ w/game-v0.114.0/engine/Sts2Headless/HeadlessRun.cs
+diff --git i/game-v0.115.0/engine/Sts2Headless/HeadlessRun.cs w/game-v0.115.0/engine/Sts2Headless/HeadlessRun.cs
+index e0b97d3..40006df 100644
+--- i/game-v0.115.0/engine/Sts2Headless/HeadlessRun.cs
++++ w/game-v0.115.0/engine/Sts2Headless/HeadlessRun.cs
 @@ -24,6 +24,9 @@ public static class HeadlessRun
      /// </summary>
      public static int BonusHp;
@@ -276,11 +101,11 @@ index e0b97d3..402637e 100644
      /// <summary>按游戏的单人开局流程开一局：建立后进入第一幕（Neow）。</summary>
      public static async Task StartNew(string characterId, int ascension, string seed, Dictionary<string, double>? timing = null)
      {
-diff --git i/game-v0.114.0/engine/Sts2Headless/Server.cs w/game-v0.114.0/engine/Sts2Headless/Server.cs
-index bf2e7f1..ebe9f3e 100644
---- i/game-v0.114.0/engine/Sts2Headless/Server.cs
-+++ w/game-v0.114.0/engine/Sts2Headless/Server.cs
-@@ -159,10 +159,18 @@ public static class Server
+diff --git i/game-v0.115.0/engine/Sts2Headless/Server.cs w/game-v0.115.0/engine/Sts2Headless/Server.cs
+index a585b1f..c5b3828 100644
+--- i/game-v0.115.0/engine/Sts2Headless/Server.cs
++++ w/game-v0.115.0/engine/Sts2Headless/Server.cs
+@@ -177,10 +177,18 @@ public static class Server
                      // sts2-sim 对拍与搜索用（engine/Sts2SimServe/方案.md）：游戏自己的整局存档（RunManager.ToSave，同存档文件的内容），
                      // UTF-8 JSON，只读，不走一步；由 tools/sim_transplant.py 转成 sts2-sim 的移植快照
                      if (run == null) throw new InvalidOperationException("尚未 reset");
@@ -303,7 +128,7 @@ index bf2e7f1..ebe9f3e 100644
                  }
                  else if (op == "snapshot")
                  {
-@@ -224,11 +232,23 @@ public static class Server
+@@ -244,11 +252,23 @@ public static class Server
                          int bonusHp = req.TryGetProperty("bonus_hp", out var bhp) && bhp.ValueKind == JsonValueKind.Number ? bhp.GetInt32() : 0;
                          if (bonusHp is < 0 or > 500) throw new ArgumentException($"bonus_hp 须在 0–500，收到 {bonusHp}");
                          HeadlessRun.BonusHp = bonusHp;

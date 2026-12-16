@@ -40,7 +40,7 @@ def main() -> None:
     ap.add_argument("--replay", default="", help="開局から取った候補の番号（カンマ区切り）")
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
-    sys.path[:0] = [str(a.ad / "game-v0.114.0" / "python")]
+    sys.path[:0] = [str(a.ad / "game-v0.115.0" / "python")]
     from sts2env import env as envmod
     from sts2env.protocol import parse
 

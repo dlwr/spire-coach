@@ -65,7 +65,7 @@ def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
 
-    game = a.ad / "game-v0.114.0"
+    game = a.ad / "game-v0.115.0"
     sys.path[:0] = [str(game / "python"), str(game / "tools")]
     import torch
     from ability_test import load_net
@@ -80,7 +80,7 @@ def main() -> None:
     fmt = int(blob["obs_format"])
     trained_on = WEIGHT_GAME.get(fmt, "?")
     print(f"{a.ckpt.name}: sha256 {digest[:16]} OK, version {blob.get('version')}, obs_format {fmt}, 学習時のゲーム {trained_on}"
-          f"（エンジンは v0.114.0。{'ズレあり' if trained_on != 'v0.114.0' else ''}）", flush=True)
+          f"（エンジンは v0.115.0。{'ズレあり' if trained_on != 'v0.115.0' else ''}）", flush=True)
     if a.load_only:
         return
 

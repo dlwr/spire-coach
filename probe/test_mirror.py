@@ -62,7 +62,6 @@ class OpenEngineTest(unittest.TestCase):
 
 
 class EventCombatSaveTest(unittest.TestCase):
-    """v0.115 のセーブなので、SPIRE_COACH_ENGINE にその版でビルドした Sts2Headless.dll を指定して走らせる。"""
 
     def test_a_save_after_a_rewardless_event_combat_resumes_the_event(self):
         save = json.loads((Path(__file__).parent / "fixtures/event-combat-won.save.json").read_text(encoding="utf-8"))
@@ -205,7 +204,6 @@ class LocateCombatTest(unittest.TestCase):
 
 
 class MinigameTest(unittest.TestCase):
-    """v0.115 のセーブなので、SPIRE_COACH_ENGINE にその版でビルドした Sts2Headless.dll を指定して走らせる。"""
     def test_the_mirror_follows_each_divination(self):
         save = json.loads((Path(__file__).parent / "fixtures/crystal-sphere.save.json").read_text(encoding="utf-8"))
         engine = open_engine(Path(os.environ["SPIRE_COACH_ENGINE"]) if "SPIRE_COACH_ENGINE" in os.environ else None)
