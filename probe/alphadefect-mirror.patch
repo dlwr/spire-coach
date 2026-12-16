@@ -46,6 +46,44 @@ index 1a068be..c37f9a9 100644
          Step("假界面", () => FakeScreens.Install(H));
          Step("事件选项记录", () => EventOptionTracker.Install(H));
          Step("已知抽牌堆顶", () => Observation.DrawTop.Install(H));      // 已知的抽牌堆顶部（观测格式 20）：只记牌堆操作，不改游戏状态
+diff --git i/game-v0.115.0/engine/Sts2Headless/HeadlessFixes.cs w/game-v0.115.0/engine/Sts2Headless/HeadlessFixes.cs
+index 5afa0b9..5f6c6ab 100644
+--- i/game-v0.115.0/engine/Sts2Headless/HeadlessFixes.cs
++++ w/game-v0.115.0/engine/Sts2Headless/HeadlessFixes.cs
+@@ -5,6 +5,7 @@ using MegaCrit.Sts2.Core.CardSelection;
+ using MegaCrit.Sts2.Core.Combat;
+ using MegaCrit.Sts2.Core.Commands;
+ using MegaCrit.Sts2.Core.Entities.Merchant;
++using MegaCrit.Sts2.Core.GameActions.Multiplayer;
+ using MegaCrit.Sts2.Core.Models.Events;
+ using MegaCrit.Sts2.Core.Models.Potions;
+ using MegaCrit.Sts2.Core.Models.Relics;
+@@ -26,6 +27,11 @@ public static class HeadlessFixes
+         foreach (var m in typeof(CardSelectCmd).GetMethods(BindingFlags.Public | BindingFlags.Static)
+                      .Where(m => !m.ContainsGenericParameters && m.GetParameters().Any(p => p.ParameterType == typeof(CardSelectorPrefs))))
+             h.Patch(m, prefix: Hook(nameof(SetCancelable)), finalizer: Hook(nameof(ClearCancelable)));
++        // spire-coach：实机上钩子里发起的选牌先发暂停信号（HookPlayerChoiceContext.SignalPlayerChoiceBegun），发起方不等选完就往下走，
++        // 回合开始的后续（AfterSideTurnStart，如 Rampart 给的格挡）在选牌界面打开前就结算。有选牌器时游戏跳过这个信号，这里补发
++        foreach (var m in typeof(CardSelectCmd).GetMethods(BindingFlags.Public | BindingFlags.Static)
++                     .Where(m => !m.ContainsGenericParameters && m.GetParameters().Any(p => p.ParameterType == typeof(PlayerChoiceContext))))
++            h.Patch(m, prefix: Hook(nameof(SignalPause)));
+         // FromChooseACardScreen 的前缀设了 NextMinSelect，但候选为空、超过 3 张或选牌器不是我们的（如 WhisperingEarring 自动出牌）时不会被用掉，
+         // 留到下一次选牌就会改错最少张数
+         GameCompat.Patch(h, GameCompat.Method(typeof(CardSelectCmd), nameof(CardSelectCmd.FromChooseACardScreen), "三选一结束后清掉最少张数"), "CardSelectCmd.FromChooseACardScreen", finalizer: Hook(nameof(ClearMinSelect)));
+@@ -67,6 +73,13 @@ public static class HeadlessFixes
+             si >= 0 && si < __args.Length ? __args[si] as MegaCrit.Sts2.Core.Models.AbstractModel : null);
+     }
+ 
++    static void SignalPause(object[] __args)
++    {
++        if (CombatManager.Instance.IsEnding || __args.OfType<HookPlayerChoiceContext>().FirstOrDefault() is not { } hook) return;
++        foreach (var f in new[] { "_pausedBeforeTaskAssignedCompletionSource", "_pausedCompletionSource" })
++            ((TaskCompletionSource)AccessTools.Field(typeof(HookPlayerChoiceContext), f).GetValue(hook)!).TrySetResult();
++    }
++
+     static void PotionStart(MegaCrit.Sts2.Core.Models.PotionModel __instance) => AgentCardSelector.UsingPotion = __instance;
+ 
+     static void PotionWrap(MegaCrit.Sts2.Core.Models.PotionModel __instance, ref Task __result) => __result = PotionDone(__instance, __result);
 diff --git i/game-v0.115.0/engine/Sts2Headless/HeadlessRun.cs w/game-v0.115.0/engine/Sts2Headless/HeadlessRun.cs
 index e0b97d3..40006df 100644
 --- i/game-v0.115.0/engine/Sts2Headless/HeadlessRun.cs
