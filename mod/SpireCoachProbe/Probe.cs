@@ -186,12 +186,14 @@ public static class Probe
             Evaluated[ev.Signature] = (ev.P, ev.Dv);
             // 占いは候補が 200 近くあるので、上位 3 つだけ出す
             float? top = ev.Labels.Any(l => l.StartsWith("小 (")) ? ev.P.Where(v => v != null).OrderByDescending(v => v).Take(3).Last() : null;
+            int best = Enumerable.Range(0, ev.P.Length).Where(i => ev.P[i] != null).DefaultIfEmpty(-1).MaxBy(i => i < 0 ? 0 : ev.P[i]);
             Rebuild(ev.Anchors.Select((a, i) => (a, i)).Where(x => ev.P[x.i] != null && !(ev.P[x.i] < top))
                 .GroupBy(x => ev.Signature.StartsWith("Combat") && CombatTargets.ElementAtOrDefault(x.i) != null ? (object)x.a : x.i).Select(g => g.Count() == 1 ? g.First() : (a: g.First().a, i: -1))
-                .Select(x => x.i < 0 ? (x.a, TargetedBadge(ev.Anchors, ev.Labels, ev.P, x.a)) : (x.a, x.a is NPotionHolder
+                .Select(x => (x.a, Text: x.i < 0 ? TargetedBadge(ev.Anchors, ev.Labels, ev.P, x.a) : x.a is NPotionHolder
                     // ポーション枠は横に詰まっているので、枠の幅に収まるよう 2 行にする
                     ? (ev.Labels[x.i].StartsWith("用") ? "用" : "捨") + $" {ev.P[x.i]:0.00}" + (ev.Dv?[x.i] is { } pdv ? $"\nΔ{pdv:+0.00;-0.00}" : "")
-                    : (top == null ? "p" : ev.Labels[x.i][..1]) + $" {ev.P[x.i]:0.00}" + (ev.Dv?[x.i] is { } dv ? $"  ΔV {dv:+0.00;-0.00}" : ""))).ToList());
+                    : (top == null ? "p" : ev.Labels[x.i][..1]) + $" {ev.P[x.i]:0.00}" + (ev.Dv?[x.i] is { } dv ? $"  ΔV {dv:+0.00;-0.00}" : ""),
+                    x.i < 0 ? best >= 0 && ev.Anchors[best] == x.a : x.i == best)).ToList());
         }
 
         // 重みはキャラごとに違い、観測の形式も重みごとに違う
@@ -716,27 +718,27 @@ public static class Probe
         return (d, anchors);
     }
 
-    private static void Rebuild(List<(CanvasItem Anchor, string Label)> badges)
+    private static void Rebuild(List<(CanvasItem Anchor, string Label, bool Best)> badges)
     {
         foreach (var (_, badge, _) in Badges)
             badge.QueueFree();
         Badges.Clear();
         if (_layer == null)
             return;
-        foreach (var (anchor, label) in badges)
+        foreach (var (anchor, label, best) in badges)
         {
-            var badge = MakeBadge(label, anchor is NPotionHolder ? 15 : 20);
+            var badge = MakeBadge(label, anchor is NPotionHolder ? 15 : 20, best);
             _layer.AddChild(badge);
             Badges.Add((anchor, badge, Badges.Count(b => b.Anchor == anchor)));
         }
     }
 
-    private static PanelContainer MakeBadge(string text, int fontSize)
+    private static PanelContainer MakeBadge(string text, int fontSize, bool best)
     {
         var style = new StyleBoxFlat
         {
-            BgColor = new Color(0.08f, 0.08f, 0.1f, 0.85f),
-            BorderColor = new Color(0.95f, 0.8f, 0.3f),
+            BgColor = best ? new Color(0.05f, 0.38f, 0.16f, 0.92f) : new Color(0.08f, 0.08f, 0.1f, 0.85f),
+            BorderColor = best ? new Color(0.45f, 1f, 0.55f) : new Color(0.95f, 0.8f, 0.3f),
         };
         style.SetBorderWidthAll(2);
         style.SetContentMarginAll(fontSize < 20 ? 3 : 6);
