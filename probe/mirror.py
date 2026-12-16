@@ -26,6 +26,7 @@ from sts2env import env as envmod  # noqa: E402
 from sts2env.protocol import parse  # noqa: E402
 
 RELIC_TOKEN = 5
+LEFT_OVER_RELIC_FEATS = [0, 6]
 SELECTED_CARD = 13
 
 STOP = {"COMBAT", "GAME_OVER"}
@@ -93,8 +94,8 @@ def combat_diff(mine: dict, theirs: dict) -> list[str]:
 
 
 def loose_equal(a, b) -> bool:
-    """二つの観測が、ヘッダーの手数・勝利数と遺物のカウンター（DisplayAmount）を除いて同じか。
-    レターオープナーなどのカウンターは戦闘が終わっても前の値が残るが、セーブには残らないので読み直すと 0 になる。"""
+    """二つの観測が、ヘッダーの手数・勝利数と、遺物のカウンター（DisplayAmount）・「この戦闘で発動済み」を除いて同じか。
+    レターオープナーのカウンターやパーマフロストの発動済みは戦闘が終わっても前の値が残るが、セーブには残らないので読み直すと 0 になる。"""
     for name, va in vars(a).items():
         vb = getattr(b, name)
         if name == "header":
@@ -102,7 +103,7 @@ def loose_equal(a, b) -> bool:
         elif name == "tok_feats":
             if va.shape != vb.shape:
                 return False
-            relic = (a.tok_ints[:, 0] == RELIC_TOKEN)[:, None] & (np.arange(va.shape[1]) == 0)[None, :]
+            relic = (a.tok_ints[:, 0] == RELIC_TOKEN)[:, None] & np.isin(np.arange(va.shape[1]), LEFT_OVER_RELIC_FEATS)[None, :]
             va, vb = np.where(relic, 0, va), np.where(relic, 0, vb)
         elif name in ("steps", "combats_won"):
             continue
