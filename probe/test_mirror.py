@@ -118,6 +118,12 @@ class MirrorTest(unittest.TestCase):
         b.tok_feats[relic, 1] += 1
         self.assertFalse(loose_equal(a, b))
 
+    def test_loose_equal_ignores_a_relic_used_this_combat_flag_left_over_from_combat(self):
+        a, b = parse(self.card_reward), parse(self.card_reward)
+        relic = int(np.flatnonzero(b.tok_ints[:, 0] == 5)[0])
+        b.tok_feats[relic, 6] = 1
+        self.assertTrue(loose_equal(a, b))
+
     def test_loose_equal_does_not_ignore_other_tokens(self):
         a, b = parse(self.card_reward), parse(self.card_reward)
         other = int(np.flatnonzero(b.tok_ints[:, 0] != 5)[0])
